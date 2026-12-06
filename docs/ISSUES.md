@@ -33,6 +33,7 @@
 | I-21 | 首屏 5 个 WebGL 上下文，主渲染器不释放 | 技术债 | 低 | `src/app.js:130` |
 | I-22 | 宿主里三个魔法数 + 开发机硬编码路径 | 技术债 | 中 | `launcher/DeskVersionHost.cs:80` |
 | I-23 | dispose 依赖"几何共享 + dispose 幂等"的假设 | 技术债 | 低 | `src/app.js:2128` |
+| I-34 | `services.scene` 是 `undefined`，任何功能模块读它都会崩 | 技术债 | 中 | `src/app.js:149` |
 | I-24 | CI 没有 tag 自动发 Release | 工程 | 高 | `.github/workflows/ci.yml:3` |
 | I-25 | 没有单元测试 | 工程 | 中 | `test/run-smoke.mjs:1` |
 | I-26 | 桌面宿主编译不在 CI | 工程 | 中 | `.github/workflows/ci.yml:21` |
@@ -281,6 +282,14 @@
 
 ---
 
+#### I-34 `services.scene` 是 `undefined`，任何功能模块读它都会崩
+
+- **现象**：`src/features/` 里任何一个模块写 `services.scene.add(...)` 都会抛 `TypeError: Cannot read properties of undefined`。目前没触发，因为唯一的 feature（measure.js）只用 `services.pickAt`。
+- **位置**：`src/core/extend.js` 的 `provideServices()` 用 `Object.assign(services, obj)`，是**立即求值**；调用点在 `src/app.js:147-149`，而 `const scene = new THREE.Scene()` 在 `src/app.js:193`。
+- **根因**：`scene` 是 `const`，按源码顺序 147 行读取时处于暂时性死区。之所以不抛 `ReferenceError`，是 esbuild 把它降成了 `var`（变量提升），于是读到 `undefined` 而不报错。**这是构建产物与源码语义不一致的典型例子**：`node --check` 和直接跑源码都会报错，只有打包后才"正常"。
+- **影响**：现在为零，是颗定时炸弹。谁按 `ARCHITECTURE.md` 的建议新建一个 feature 并注入场景（比如加一个"网格辅助线"功能），第一次调用就炸。`services.getSolidGroup()` 这类**箭头函数延迟求值**的没问题，只有 `renderer` 和 `scene` 两个是立即取值的。
+- **建议方向**：把 `provideServices({...})` 整段移到 `scene`/`renderer` 声明之后；或者照 `getSolidGroup` 的写法改成 `getScene: () => scene`，同时在 `docs/MANUAL.md` 第 7 节里同步改掉示例。
+- **状态**：未修
 ## 四、工程与流程
 
 #### I-24 CI 没有 tag 自动发 Release
