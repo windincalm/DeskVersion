@@ -101,4 +101,4 @@ Three.js 0.160（构建时内联）、原生 ES Module、esbuild 打包、WinFor
 
 ## 许可证
 
-未声明。默认保留所有权利，转载或商用请联系作者。
+MIT，见 [LICENSE](LICENSE)。
