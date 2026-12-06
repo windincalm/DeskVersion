@@ -1,7 +1,7 @@
 {
   "name": "deskversion-build",
   "private": true,
-  "version": "1.2.0",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "build": "node build2.mjs ../dist/DeskVersion.html",

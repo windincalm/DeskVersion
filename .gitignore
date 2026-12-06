@@ -12,6 +12,10 @@ build/*
 !build/package.json
 !build/package-lock.json
 !build/README.md
+!build/package-release.ps1
+
+# 发行包产物（build/package-release.ps1 生成，复现得出来，不进库）
+dist/release/
 
 # WebView2 SDK 的 NuGet 解压产物（必需的 3 个 DLL 已放在 launcher/lib/）
 launcher/webview2/

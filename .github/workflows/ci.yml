@@ -1,0 +1,168 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# 只读仓库：本工作流不发 Release、不推 tag
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PLAYWRIGHT_VERSION: 1.65.2
+  NODE_VERSION: '20'
+
+jobs:
+  build:
+    name: 构建 · 产物断言
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      artifact: ${{ steps.meta.outputs.artifact }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # git describe --tags 需要 tag
+          fetch-depth: 0
+
+      - name: Setup Node ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: build/package-lock.json
+
+      - name: npm ci
+        working-directory: build
+        run: npm ci
+
+      - name: 构建单文件
+        working-directory: build
+        run: npm run build
+
+      - name: 读取版本号
+        id: meta
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content build/package.json -Raw | ConvertFrom-Json).version
+          $describe = (git describe --tags --always).Trim()
+          $shortSha = "$env:GITHUB_SHA".Substring(0, 7)
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "describe=$describe" >> $env:GITHUB_OUTPUT
+          "artifact=DeskVersion-v$version-$shortSha" >> $env:GITHUB_OUTPUT
+          Write-Host "package.json : $version"
+          Write-Host "git describe : $describe"
+          if ($describe -ne "v$version") {
+            Write-Host "::warning::package.json 版本 v$version 与 git describe $describe 不一致，检查 tag 是否该打"
+          }
+
+      - name: 产物断言
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $file = 'dist/DeskVersion.html'
+          $failures = [System.Collections.Generic.List[string]]::new()
+
+          if (-not (Test-Path -LiteralPath $file)) {
+            throw "产物不存在: $file"
+          }
+
+          $len = (Get-Item -LiteralPath $file).Length
+          $mb = [math]::Round($len / 1MB, 2)
+          Write-Host ("体积 : {0:N0} 字节 / {1} MB" -f $len, $mb)
+          if ($len -le 1048576) {
+            $failures.Add("产物只有 $len 字节，要求 > 1 MB（1,048,576）")
+          }
+
+          $html = Get-Content -LiteralPath $file -Raw -Encoding utf8
+          if ([string]::IsNullOrEmpty($html)) {
+            throw "产物读出来是空的: $file"
+          }
+
+          foreach ($needle in @('type="module"', 'importmap', 'fetch(')) {
+            $count = ([regex]::Matches($html, [regex]::Escape($needle))).Count
+            Write-Host ("不含 {0,-16} : {1} 处" -f $needle, $count)
+            if ($count -gt 0) {
+              $failures.Add("产物含 '$needle' $count 处（单文件必须完全离线内联）")
+            }
+          }
+
+          $brand = ([regex]::Matches($html, [regex]::Escape('DeskVersion'))).Count
+          Write-Host ("含 DeskVersion      : $brand 处")
+          if ($brand -le 0) {
+            $failures.Add("产物里找不到 'DeskVersion'，八成打包错了文件")
+          }
+
+          Write-Host ("脚本标签 <script    : {0} 个" -f ([regex]::Matches($html, '<script').Count))
+
+          if ($failures.Count -gt 0) {
+            foreach ($f in $failures) { Write-Host "::error::$f" }
+            throw ("产物断言失败（{0} 条）: {1}" -f $failures.Count, ($failures -join ' / '))
+          }
+          Write-Host '产物断言全部通过'
+
+      - name: 上传 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.artifact }}
+          path: dist/DeskVersion.html
+          retention-days: 7
+          if-no-files-found: error
+
+  smoke:
+    name: 冒烟测试 · headless Chromium
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: 取回构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: dist
+
+      - name: 缓存 Playwright 浏览器
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\ms-playwright
+          key: ${{ runner.os }}-playwright-${{ env.PLAYWRIGHT_VERSION }}
+
+      - name: 安装 Playwright（只在 CI，不进 build/package.json）
+        run: |
+          npm install "playwright@$env:PLAYWRIGHT_VERSION" --no-save --no-package-lock
+          npx playwright install chromium
+
+      - name: 跑 smoke.html
+        env:
+          SMOKE_ARTIFACT_DIR: test/artifacts
+        run: node test/run-smoke.mjs
+
+      - name: 失败时留存截图
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-failure-${{ github.run_number }}
+          path: test/artifacts
+          retention-days: 7
+          if-no-files-found: ignore
