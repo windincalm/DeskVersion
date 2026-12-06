@@ -1221,7 +1221,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
   </main>
 </div>
 <script>
-/* DeskVersion · 离线单文件构建 · 依赖已内联，零网络请求 · 2026-12-06T12:51:03.477Z */
+/* DeskVersion · 离线单文件构建 · 依赖已内联，零网络请求 · 2026-12-06T13:33:23.131Z */
 (() => {
   // node_modules/three/build/three.module.js
   var REVISION = "160";
@@ -29516,11 +29516,12 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
         a.click();
         document.body.removeChild(a);
       };
-      const cam2 = is2D ? camera2D : camera;
-      drawMainDimensions();
-      renderer.render(scene, cam2);
-      const src2 = renderer.domElement;
-      const baseUrl2 = src2.toDataURL("image/png");
+      const dims = is2D && dimensionsOn && dimLayer && dimLayer.childElementCount ? dimLayer : null;
+      if (!dims) {
+        finish();
+        return;
+      }
+      const clone = dims.cloneNode(true);
       clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
       clone.setAttribute("width", out.width);
       clone.setAttribute("height", out.height);
@@ -30410,11 +30411,11 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
       finish();
       return;
     }
-    const clone2 = sheetDims.cloneNode(true);
-    clone2.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    clone2.setAttribute("width", W);
-    clone2.setAttribute("height", H);
-    clone2.setAttribute("viewBox", "0 0 " + cssW + " " + cssH);
+    const clone = sheetDims.cloneNode(true);
+    clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    clone.setAttribute("width", W);
+    clone.setAttribute("height", H);
+    clone.setAttribute("viewBox", "0 0 " + cssW + " " + cssH);
     const img = new Image();
     img.onload = () => {
       ctx.save();
@@ -30424,7 +30425,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
       finish();
     };
     img.onerror = finish;
-    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(clone2));
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(clone));
   }
   sheetBtn.addEventListener("click", openSheet);
   sheetExportBtn.addEventListener("click", exportSheet);

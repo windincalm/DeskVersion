@@ -4303,11 +4303,11 @@ function exportPNG(){
       document.body.removeChild(a);
     };
 
-  const cam = is2D ? camera2D : camera;
-  drawMainDimensions();
-  renderer.render(scene, cam);
-  const src = renderer.domElement;
-  const baseUrl = src.toDataURL('image/png');
+    /* 二维视图下把 SVG 尺寸层一起合成进去；不在二维或没有标注就直接交卷 */
+    const dims = (is2D && dimensionsOn && dimLayer && dimLayer.childElementCount) ? dimLayer : null;
+    if (!dims){ finish(); return; }
+
+    const clone = dims.cloneNode(true);
     clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     clone.setAttribute('width', out.width);
     clone.setAttribute('height', out.height);
