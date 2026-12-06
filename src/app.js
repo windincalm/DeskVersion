@@ -7,6 +7,7 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { clamp01, hexToRgb, rgbToHsv, hsvToRgb, hsvToHex, svgMake, clearSvg, easeInOutCubic } from './lib/util.js';
 import { prism, makeGeometries, buildSurfaceGroups, buildColorGeometry, BASE_FACE_COLOR, COLOR_EPS, COLOR_SMOOTH_COS } from './lib/geometry.js';
 import { projectBoxBoundsToScreen, addDimArrow, addDimText, drawDimensionSet } from './lib/dim.js';
+import { historyEditKey } from './lib/history.js';
 
 /* 扩展内核：功能注册 / 工具路由 / 服务注入。新功能只写 features/ 下的一个文件 */
 import { bindPointerRouter, mountFeatures, provideServices, activeTool } from './core/extend.js';
@@ -146,7 +147,9 @@ const pickNdc = new THREE.Vector2();
 
 provideServices({
   renderer,
-  scene,
+  /* scene 在下面才创建。这里若直接读 scene，esbuild 把 const 降成 var 后
+     拿到的是 undefined，功能模块一用就崩。跟 getSolidGroup 一样改成调用时再取。 */
+  getScene: () => scene,
   getSolidGroup: () => solidGroup,
   getActiveCamera: () => (is2D ? camera2D : camera),
   getMmPerUnit: () => mmPerUnit,
@@ -392,13 +395,10 @@ function setProjectionMode(mode, record){
 
   syncOrbitEnabled();
 
-  if (mode === 'perspective'){
-    const w = wrap3d.clientWidth, h = wrap3d.clientHeight;
-    if (w > 0 && h > 0) perspectiveCamera.aspect = w / h;
-    perspectiveCamera.updateProjectionMatrix();
-  } else {
-    obliqueCamera.updateProjectionMatrix();
-  }
+  /* aspect 的唯一来源是 viewportBox()：updateProjectionMatrix 包装会自己写，
+     这里再赋一次 clientWidth/clientHeight 会立刻被盖掉，还会变成第二个真相 */
+  if (mode === 'perspective') perspectiveCamera.updateProjectionMatrix();
+  else obliqueCamera.updateProjectionMatrix();
 
   if (gizmo && !gizmo.hidden) updateGizmoPosition();
   syncProjectionUI();
@@ -1563,8 +1563,26 @@ function setXrayTransparency(value){
   if (xrayOn && !is2D && xrayFadeRAF === 0){
     solidMat.opacity = xrayOpacity;
   }
+  scheduleXraySave();
+}
+
+/* 滑杆的 input 每个像素都来一次。画面立刻跟上，整份工程的 localStorage
+   写入跟旋转灵敏度一样：拖动中 180ms 合并，松手（change）和离开页面时落盘。 */
+let xraySaveTimer = 0;
+
+function flushXraySave(){
+  if (!xraySaveTimer) return;
+  clearTimeout(xraySaveTimer);
+  xraySaveTimer = 0;
   if (projectReady && !isRestoring) autoSaveProject();
 }
+
+function scheduleXraySave(){
+  if (!projectReady || isRestoring) return;
+  if (xraySaveTimer) clearTimeout(xraySaveTimer);
+  xraySaveTimer = setTimeout(flushXraySave, 180);
+}
+window.addEventListener('pagehide', flushXraySave);
 
 function syncXrayUI(){
   xrayBtn.setAttribute('aria-checked', xrayOn ? 'true' : 'false');
@@ -1851,13 +1869,14 @@ function leave2D(){
 xrayBtn.addEventListener('click', () => setXray(!xrayOn));
 dashBtn.addEventListener('click', () => { if (!is2D && xrayOn) setDashed(!dashedOn); });
 xrayTrans.addEventListener('input', () => setXrayTransparency(xrayTrans.value));
+xrayTrans.addEventListener('change', flushXraySave);
 setXrayTransparency(xrayTrans.value);
 
 /* ========== 统一键盘分发 ========== */
 /* 原 5 处 document keydown 全部收敛到这里：一张表 + 一个 handler。
    order 小者先跑，命中即停 —— 命中即停是必需的：分级 Escape 原来靠前一处监听的
    stopPropagation 挡住后面的监听，合并进同一 tick 后 closeDesign() 会把
-   window.__designOpen 翻成 false，不 return 的话同一次按键会继续把 dock 关掉。 */
+   dOpen 翻成 false，不 return 的话同一次按键会继续把 dock 关掉。 */
 function kbdTag(el){ return el && el.tagName ? el.tagName.toLowerCase() : ''; }
 
 /* 三个原始监听各自的聚焦守卫，逐字保留：三者对 range / checkbox 的态度本来就不同 */
@@ -1878,9 +1897,10 @@ function kbdInTextOrControl(e){     /* 原 5969：range / checkbox / radio / but
 
 /* 三组前置闸门：defaultPrevented / 修饰键 / 模态状态，与原三处一一对应（第二组没有 is2D） */
 function kbdPlain(e){ return !e.defaultPrevented && !e.altKey && !e.ctrlKey && !e.metaKey; }
-function kbdGateSingle(e){ return kbdPlain(e) && !kbdInTextLike(e) && !(sheetOpen || is2D || window.__designOpen || placementActive); }
-function kbdGateColor(e){ return kbdPlain(e) && !kbdInTextField(e) && !(sheetOpen || window.__designOpen || placementActive); }
-function kbdGateUndo(e){ return (e.ctrlKey || e.metaKey) && !e.altKey && !window.__designOpen && !kbdInTextOrControl(e); }
+function kbdGateSingle(e){ return kbdPlain(e) && !kbdInTextLike(e) && !(sheetOpen || is2D || dOpen || placementActive); }
+function kbdGateColor(e){ return kbdPlain(e) && !kbdInTextField(e) && !(sheetOpen || dOpen || placementActive); }
+function kbdGateUndo(e){ return (e.ctrlKey || e.metaKey) && !e.altKey && !dOpen && !kbdInTextOrControl(e); }
+function kbdDesignUndo(e){ return dOpen && (e.ctrlKey || e.metaKey) && !e.altKey && !kbdInTextOrControl(e); }
 
 function kbdKeyIs(e, key){
   const k = (e.key || '').toLowerCase();
@@ -1900,9 +1920,13 @@ const DV_KEYMAP = [
       if (dDrawTool){ dDrawTool = null; cancelDraw(); markToolButtons(); updateDesignStatus(); }
       else { closeDesign(); }
     } },
+  /* 设计窗自己的撤销，必须比全局 order 40 先命中。全局闸门在设计窗开着时整条关掉，
+     以前没有把按键接过来，所以 Ctrl+Z / Ctrl+Y 在设计窗里什么都不做。 */
+  { order: 10, key: 'z', when: e => kbdDesignUndo(e), run: e => { if (e.shiftKey) redoDesign(); else undoDesign(); }, prevent: true },
+  { order: 10, key: 'y', when: e => kbdDesignUndo(e) && !e.shiftKey, run: () => redoDesign(), prevent: true },
 
   /* 20 Escape 分级：原实现不判 defaultPrevented、不判修饰键、不看输入框 */
-  { order: 20, key: 'escape', prevent: false, when: () => !window.__designOpen, run: () => {
+  { order: 20, key: 'escape', prevent: false, when: () => !dOpen, run: () => {
       if (placementActive){ stopPlacement(); return; }
       if (sheetOpen){ closeSheet(); return; }
       if (colorMode){
@@ -1939,7 +1963,7 @@ mountFeatures({
     const tag = t && t.tagName ? t.tagName.toLowerCase() : '';
     if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
     if (t && t.isContentEditable) return true;
-    return !!window.__designOpen || sheetOpen;
+    return dOpen || sheetOpen;
   }
 });
 
@@ -2555,6 +2579,17 @@ let dOverlay = null, dWrapEl = null;
 let dR = null, dS = null, dC = null, dO = null, dT = null;
 let dObjs = [], dSel = null, dMode = null, dOpen = false;
 let dUndo = [];
+let dRedo = [];
+
+/* dOpen 是设计窗开合的唯一状态。window.__designOpen 只是它的别名，
+   冒烟和外部探活读得到，赋值也会写回 dOpen，不会再出现两份布尔值。 */
+function setDesignOpen(open){ dOpen = !!open; }
+Object.defineProperty(window, '__designOpen', {
+  configurable: true,
+  enumerable: true,
+  get(){ return dOpen; },
+  set(v){ dOpen = !!v; }
+});
 let dSelectMode = false, dConnPicks = [];
 let dDrawTool = null, dDrawStart = null, dDrawPreview = null;
 let dHover = null, dPlaneActive = false, dPlaneMesh = null;
@@ -2632,11 +2667,45 @@ function designUndoRecord(o){
    否则「add A → 清空 → 撤销清空 → 再撤销」会把重建出来的 A 留在场景里 */
 function designRetarget(oldObj, newObj){
   if (!oldObj || !newObj || oldObj === newObj) return;
-  dUndo.forEach(r => {
+  const walk = r => {
     if (!r) return;
     if (r.obj === oldObj) r.obj = newObj;
     if (Array.isArray(r.recs)) r.recs.forEach(x => { if (x && x.obj === oldObj) x.obj = newObj; });
-  });
+  };
+  dUndo.forEach(walk);
+  dRedo.forEach(walk);
+}
+
+function syncDesignUndoUI(){
+  const u = document.getElementById('designUndoBtn');
+  const r = document.getElementById('designRedoBtn');
+  if (u) u.disabled = dUndo.length === 0;
+  if (r) r.disabled = dRedo.length === 0;
+}
+
+/* 新的用户操作：压入撤销栈，清掉重做分支，最多留 500 步 */
+function pushDesignUndo(act){
+  dUndo.push(act);
+  if (dUndo.length > 500) dUndo.splice(0, dUndo.length - 500);
+  dRedo = [];
+  syncDesignUndoUI();
+}
+
+function removeDesignObject(obj){
+  if (!obj) return;
+  if (dT && dT.object === obj) dT.detach();
+  if (dS) dS.remove(obj);
+  dObjs = dObjs.filter(o => o !== obj);
+  disposeDesignObject(obj);
+}
+
+function placeRebuiltDesign(rec){
+  const o = rebuildDesignObject(rec);
+  if (!o || !dS) return null;
+  designRetarget(rec.obj, o);
+  dS.add(o);
+  if (dObjs.indexOf(o) < 0) dObjs.push(o);
+  return o;
 }
 /* ---- 设计窗资源释放 end ---- */
 
@@ -2659,12 +2728,13 @@ function buildDesignUI(){
       '</div>' +
       '<div class="design-actions">' +
         '<button type="button" id="designUndoBtn">撤销上一步</button>' +
+        '<button type="button" id="designRedoBtn">重做</button>' +
         '<button type="button" id="designClearBtn">清空当前草图</button>' +
         '<button type="button" class="design-submit" id="designApplyBtn">完成并应用到视图台</button>' +
       '</div>' +
       '<div class="design-foot">' +
         '<span>左键旋转 · 滚轮缩放 · 右键退出</span>' +
-        '<span>W 移动 · E 旋转 · R 缩放 · Delete 删除 · Esc 关闭</span>' +
+        '<span>W 移动 · E 旋转 · R 缩放 · Delete 删除 · Ctrl+Z 撤销 · Ctrl+Y 重做 · Esc 关闭</span>' +
       '</div>' +
     '</div>';
   document.body.appendChild(overlay);
@@ -2682,7 +2752,9 @@ function buildDesignUI(){
 
   fillDesignTools();
   overlay.querySelector('#designUndoBtn').addEventListener('click', undoDesign);
+  overlay.querySelector('#designRedoBtn').addEventListener('click', redoDesign);
   overlay.querySelector('#designClearBtn').addEventListener('click', clearDesign);
+  syncDesignUndoUI();
   overlay.querySelector('#designApplyBtn').addEventListener('click', applyDesign);
   return overlay;
 }
@@ -3459,7 +3531,7 @@ function onDesignPointerDown(e){
       updateDesignStatus();
     } else {
       const rod = makeDesignLine(dDrawStart, pt);
-      dS.add(rod); dObjs.push(rod); dUndo.push({ type:'add', obj:rod });
+      dS.add(rod); dObjs.push(rod); pushDesignUndo({ type:'add', obj:rod });
       selectDesignObj(rod); refreshDesignHistory(); refreshSnapCandidates(); cancelDraw();
       updateDesignStatus();
     }
@@ -3475,7 +3547,7 @@ function onDesignPointerDown(e){
       const r = dDrawStart.distanceTo(pt);
       if (r > 0.02){
         const c = makeDesignCircle(dDrawStart, r);
-        dS.add(c); dObjs.push(c); dUndo.push({ type:'add', obj:c });
+        dS.add(c); dObjs.push(c); pushDesignUndo({ type:'add', obj:c });
         selectDesignObj(c); refreshDesignHistory(); refreshSnapCandidates();
       }
       cancelDraw();
@@ -3507,7 +3579,7 @@ function onDesignPointerDown(e){
 
 function addDesignPointAt(pos){
   const p = makeDesignPoint(pos);
-  dS.add(p); dObjs.push(p); dUndo.push({ type:'add', obj:p });
+  dS.add(p); dObjs.push(p); pushDesignUndo({ type:'add', obj:p });
   selectDesignObj(p); refreshDesignHistory(); refreshSnapCandidates();
 }
 
@@ -3526,16 +3598,22 @@ function selectDesignObj(obj){
 function deleteSelectedDesign(){
   if (!dSel) return;
   const target = dSel;
-  if (dT) dT.detach();
+  const rec = designUndoRecord(target);          /* 先记下重建参数，dispose 之后几何就没了 */
   dSel = null;
-  dS.remove(target);
-  const rec = designUndoRecord(target);          /* 重建参数 + 重定向用的旧引用 */
-  dUndo.push({ type:'del', obj:rec.obj, src:rec.src, trs:rec.trs });
-  dObjs = dObjs.filter(o => o !== target);
-  disposeDesignObject(target);                   /* 独占 geometry/材质/贴图在这里回收 */
+  removeDesignObject(target);
+  pushDesignUndo({ type:'del', obj:rec.obj, src:rec.src, trs:rec.trs });
   refreshSnapCandidates();
   refreshDesignHistory();
   updateDesignStatus();
+}
+
+function finishDesignHistoryEdit(){
+  dConnPicks = [];
+  refreshSnapCandidates();
+  refreshDesignHistory();
+  updateDesignStatus();
+  markToolButtons();
+  syncDesignUndoUI();
 }
 
 function undoDesign(){
@@ -3543,29 +3621,46 @@ function undoDesign(){
   if (dDrawStart || dDrawPreview) cancelDraw();        /* 撤销打断进行中的绘制 */
   const act = dUndo.pop();
   if (act.type === 'add'){
-    dS.remove(act.obj);
-    dObjs = dObjs.filter(o => o !== act.obj);
-    if (dT && dT.object === act.obj) dT.detach();
-    disposeDesignObject(act.obj);                      /* 选中/悬停引用在函数内一并清掉 */
+    const rec = designUndoRecord(act.obj);
+    removeDesignObject(act.obj);
+    dRedo.push({ type:'add', src:rec.src, trs:rec.trs });
   } else if (act.type === 'del'){
-    const o = rebuildDesignObject(act);                /* 已释放的对象按参数原地重建 */
-    if (o){
-      designRetarget(act.obj, o);
-      dS.add(o);
-      if (dObjs.indexOf(o) < 0) dObjs.push(o);
-    }
+    const o = placeRebuiltDesign(act);
+    if (o) dRedo.push({ type:'del', obj:o, src:act.src, trs:designTrsOf(o) });
   } else if (act.type === 'clear'){
     const back = [];
     (act.recs || []).forEach(rec => {
       const o = rebuildDesignObject(rec);
-      if (o){ designRetarget(rec.obj, o); dS.add(o); back.push(o); }
+      if (!o) return;
+      designRetarget(rec.obj, o);
+      dS.add(o);
+      back.push(o);
     });
     dObjs = back;                                      /* 不与历史项共享数组 */
+    dRedo.push({ type:'clear', recs:back.map(o => designUndoRecord(o)) });
   }
-  dConnPicks = [];
-  if (dUndo.length > 500) dUndo.splice(0, dUndo.length - 500);
-  refreshSnapCandidates();
-  refreshDesignHistory(); updateDesignStatus(); markToolButtons();
+  finishDesignHistoryEdit();
+}
+
+function redoDesign(){
+  if (!dRedo.length) return;
+  if (dDrawStart || dDrawPreview) cancelDraw();
+  const act = dRedo.pop();
+  if (act.type === 'add'){
+    const o = placeRebuiltDesign(act);
+    if (o) dUndo.push({ type:'add', obj:o });
+  } else if (act.type === 'del'){
+    const rec = designUndoRecord(act.obj);
+    removeDesignObject(act.obj);
+    dUndo.push({ type:'del', obj:rec.obj, src:rec.src, trs:rec.trs });
+  } else if (act.type === 'clear'){
+    const recs = dObjs.map(o => designUndoRecord(o));
+    dObjs.slice().forEach(o => removeDesignObject(o));
+    dObjs = [];
+    dSel = null;
+    dUndo.push({ type:'clear', recs });
+  }
+  finishDesignHistoryEdit();
 }
 
 function clearDesign(){
@@ -3575,7 +3670,7 @@ function clearDesign(){
   cancelDraw();
   dDrawTool = null;
   markToolButtons();
-  if (dObjs.length) dUndo.push({ type:'clear', recs:dObjs.map(o => designUndoRecord(o)) });
+  if (dObjs.length) pushDesignUndo({ type:'clear', recs:dObjs.map(o => designUndoRecord(o)) });
   dObjs.forEach(o => { dS.remove(o); disposeDesignObject(o); });
   dObjs = []; dSel = null; dConnPicks = [];     /* 连线拾取点跟着清，避免连到已删对象 */
   setSnapHit(null);
@@ -3588,12 +3683,13 @@ function resetDesignContent(){
   if (dT) dT.detach();
   cancelDraw();
   dDrawTool = null;
-  if (dObjs.length) dUndo.push({ type:'clear', recs:dObjs.map(o => designUndoRecord(o)) });
   dObjs.forEach(o => { dS.remove(o); disposeDesignObject(o); });
   dObjs = [];
   dSel = null;
   dConnPicks = [];
   dUndo = [];
+  dRedo = [];
+  syncDesignUndoUI();
   setSnapHit(null);
   refreshSnapCandidates();
   markToolButtons();
@@ -3654,7 +3750,7 @@ function connectSelected(){
   }
   const a = dConnPicks[dConnPicks.length - 2], b = dConnPicks[dConnPicks.length - 1];
   const l = makeDesignLine(a, b);
-  dS.add(l); dObjs.push(l); dUndo.push({ type:'add', obj:l });
+  dS.add(l); dObjs.push(l); pushDesignUndo({ type:'add', obj:l });
   selectDesignObj(l); refreshDesignHistory(); refreshSnapCandidates();
   dConnPicks = [];
 }
@@ -3735,8 +3831,7 @@ function openDesign(){
   if (colorMode || colorPanelOpen) exitColorMode();
   if (!dOverlay) dOverlay = buildDesignUI();
   dOverlay.classList.add('on');
-  dOpen = true;
-  window.__designOpen = true;
+  setDesignOpen(true);
   initDesignEngine();
   seedDesignFromSketch();
   refreshSnapCandidates();
@@ -3754,8 +3849,7 @@ function closeDesign(){
   cancelDraw();
   setSnapHit(null);
   dOverlay.classList.remove('on');
-  dOpen = false;
-  window.__designOpen = false;
+  setDesignOpen(false);
   if (dT) dT.detach();
   designOpenBtn.setAttribute('aria-expanded', 'false');
   designOpenBtn.focus({ preventScroll: true });
@@ -3815,15 +3909,16 @@ function setView(key){
   const v = findView(key);
   if (!v) return;
   if (is2D) leave2D();
-  /* 从等轴测切回标准视向时回到透视，避免留在斜投影里看不清 */
-  if (orthoStyle === 'axonometric') setProjectionMode('perspective', false);
-  resetOrthoStyle();
+  /* 视向和投影方式是两件事。正等轴测下点标准视向只换方向：
+     退回透视，或把 orthoStyle 打回斜二测（剪切会打开），都是替用户改状态。 */
+  if (orthoStyle !== 'axonometric') resetOrthoStyle();
   const dir = new THREE.Vector3(v.dir[0], v.dir[1], v.dir[2]).normalize();
   camera.up.set(v.up[0], v.up[1], v.up[2]);
   camera.position.copy(dir.multiplyScalar(fitDistance()));
   camera.lookAt(0, 0, 0);
   controls.target.set(0, 0, 0);
   controls.update();
+  if (projectionMode === 'oblique') camera.updateProjectionMatrix();
   /* 从二维/透视态回来时重新断言网格与坐标轴的遮挡关系，否则地面网格会透过实体 */
   applyDashedState();
   renderLive();
@@ -3979,7 +4074,9 @@ function updateReadout(){
 
   const key = detectViewKey();
   const dirName = key ? findView(key).name : '自由视角';
-  const projName = projectionMode === 'oblique' ? '斜二测' : '透视';
+  const projName = projectionMode === 'oblique'
+    ? (orthoStyle === 'axonometric' ? '正等轴测' : '斜二测')
+    : '透视';
   currentTag = projName + ' · ' + dirName;
   viewTag.textContent = currentTag;
   projFoot.textContent = projectionMode === 'oblique'
@@ -4163,7 +4260,7 @@ function loop(){
   const xrayBusy = !!xrayFadeRAF;
 
   const mainNeed = frameDirty || moving || moved || xrayBusy;
-  const designNeed = !!window.__designOpen;
+  const designNeed = dOpen;
   frameDirty = false;
 
   if (mainNeed){
@@ -4452,6 +4549,7 @@ function captureState(){
     extras: cloneExtraItems(),
     sketch: { segments: sketchSegments.slice(), points: sketchPoints.slice() },
     projection: projectionMode,
+    orthoStyle: orthoStyle === 'axonometric' ? 'axonometric' : 'oblique',
     is2D: !!is2D,
     view2D: view2D || null,
     cam3: cameraSnapshot(camera, controls),
@@ -4618,6 +4716,8 @@ function normalizeProjectData(raw){
     extras,
     sketch: { segments, points },
     projection: raw.projection === 'oblique' ? 'oblique' : 'perspective',
+    /* 旧档没有这个字段：按当时的行为当成斜二测（正等轴测不会被猜出来） */
+    orthoStyle: raw.orthoStyle === 'axonometric' ? 'axonometric' : 'oblique',
     is2D: !!view2D,
     view2D,
     cam3,
@@ -4662,15 +4762,49 @@ function applyTransformSnapshot(t){
   syncProjections();
 }
 
-function restoreState(state){
+function viewModeSignature(state){
+  const want2D = !!(state && state.is2D && findView(state.view2D));
+  return {
+    projection: state && state.projection === 'oblique' ? 'oblique' : 'perspective',
+    orthoStyle: state && state.orthoStyle === 'axonometric' ? 'axonometric' : 'oblique',
+    is2D: want2D,
+    view2D: want2D ? state.view2D : null
+  };
+}
+
+function sameViewMode(state){
+  const a = viewModeSignature(state);
+  const b = viewModeSignature({
+    projection: projectionMode,
+    orthoStyle: orthoStyle,
+    is2D: is2D,
+    view2D: view2D
+  });
+  return a.projection === b.projection && a.orthoStyle === b.orthoStyle
+    && a.is2D === b.is2D && a.view2D === b.view2D;
+}
+
+/* setProjectionMode 会把正等轴测打回斜二测。快照里若是轴测，切完相机后再补回去。 */
+function applySavedOrthoStyle(state){
+  if (!state || state.orthoStyle !== 'axonometric' || projectionMode !== 'oblique') return;
+  orthoStyle = 'axonometric';
+  obliqueCamera.updateProjectionMatrix();
+  syncProjectionUI();
+}
+
+function restoreState(state, opts){
   if (!state || !SHAPE_DEFS.some(s => s.id === state.shape)) return false;
+  const keepCamera = !!(opts && opts.keepCamera);
+  const viewSame = keepCamera && sameViewMode(state);
+  /* buildShape 在二维里会把 camera2D 的缩放打回 1。视角模式没变就先记下，重建后再放回。 */
+  const held2D = (keepCamera && is2D) ? cameraSnapshot(camera2D, controls2D) : null;
   const wasRestoring = isRestoring;
   isRestoring = true;
   try {
     if (fixedMode) setFixedMode(false);
-    if (is2D) leave2D();
+    if (!viewSame && is2D) leave2D();
 
-    setProjectionMode(state.projection === 'oblique' ? 'oblique' : 'perspective', false);
+    if (!viewSame) setProjectionMode(state.projection === 'oblique' ? 'oblique' : 'perspective', false);
 
     shapeFaceColors.clear();
     const colors = state.colors || {};
@@ -4691,16 +4825,20 @@ function restoreState(state){
 
     /* dObjs 是独立设计工作区，不属于几何快照：撤销/重做保留现场；
        导入流程在 restore 成功后由 importProjectFile 显式 resetDesignContent() */
-    buildShape(state.shape);
+    buildShape(state.shape, keepCamera ? { keepView: true } : undefined);
 
     syncShapeButtons();
     applyTransformSnapshot(state.transform || IDENTITY_TRANSFORM);
 
-    if (state.cam3) applyCameraSnapshot(camera, controls, state.cam3);
+    if (!keepCamera && state.cam3) applyCameraSnapshot(camera, controls, state.cam3);
 
-    if (state.is2D && findView(state.view2D)){
+    if (!viewSame) applySavedOrthoStyle(state);
+
+    if (!viewSame && state.is2D && findView(state.view2D)){
       enter2D(state.view2D);
-      if (state.cam2) applyCameraSnapshot(camera2D, controls2D, state.cam2);
+      if (!keepCamera && state.cam2) applyCameraSnapshot(camera2D, controls2D, state.cam2);
+    } else if (held2D && is2D){
+      applyCameraSnapshot(camera2D, controls2D, held2D);
     }
 
     updateReadout();
@@ -4806,22 +4944,20 @@ function historyByteSize(state){
 function pushHistory(){
   if (!projectReady || isRestoring) return;
   const state = captureState();
-
-  let serialized = '';
-  try { serialized = JSON.stringify(state); } catch (err) { return; }
-
   const prev = historyIndex >= 0 ? history[historyIndex] : null;
-  let prevSerialized = prev ? historySignatures.get(prev) : null;
-  if (prev && typeof prevSerialized !== 'string'){
-    try {
-      prevSerialized = JSON.stringify(prev);
-      historySignatures.set(prev, prevSerialized);
-    } catch (err) { prevSerialized = null; }
-  }
-  if (prev && prevSerialized === serialized){
+
+  /* 只动了相机（转视角、滚轮、点标准视向）：不新开一格。
+     相机写回当前条目，刷新后仍能回到这个视角；撤销本身不把视角拽回去。 */
+  if (prev && historyEditKey(prev) === historyEditKey(state)){
+    prev.cam3 = state.cam3;
+    prev.cam2 = state.cam2;
+    historySignatures.delete(prev);
     autoSaveProject();
     return;
   }
+
+  let serialized = '';
+  try { serialized = JSON.stringify(state); } catch (err) { return; }
 
   history = history.slice(0, historyIndex + 1);
   history.push(state);
@@ -4843,7 +4979,7 @@ function pushHistory(){
 function undo(){
   if (historyIndex <= 0) return;
   historyIndex--;
-  restoreState(history[historyIndex]);
+  restoreState(history[historyIndex], { keepCamera: true });
   updateHistoryUI();
   autoSaveProject();
   if (sheetOpen) requestAnimationFrame(renderSheet);
@@ -4852,7 +4988,7 @@ function undo(){
 function redo(){
   if (historyIndex < 0 || historyIndex >= history.length - 1) return;
   historyIndex++;
-  restoreState(history[historyIndex]);
+  restoreState(history[historyIndex], { keepCamera: true });
   updateHistoryUI();
   autoSaveProject();
   if (sheetOpen) requestAnimationFrame(renderSheet);

@@ -267,6 +267,8 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
   font-family:inherit;font-size:12px;cursor:pointer;
 }
 .design-actions button:hover{border-color:var(--accent);color:var(--accent)}
+.design-actions button:disabled{opacity:.45;cursor:default}
+.design-actions button:disabled:hover{border-color:var(--line);color:var(--ink)}
 .design-actions .design-submit{flex:1}
 .design-canvas-wrap{position:relative;flex:1;min-width:0;background:#f7f6ef;overflow:hidden}
 .design-canvas-wrap canvas{display:block;width:100%;height:100%}
@@ -1221,7 +1223,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
   </main>
 </div>
 <script>
-/* DeskVersion · 离线单文件构建 · 依赖已内联，零网络请求 · 2026-12-06T13:33:23.131Z */
+/* DeskVersion · 离线单文件构建 · 依赖已内联，零网络请求 · 2026-12-06T14:26:02.230Z */
 (() => {
   // node_modules/three/build/three.module.js
   var REVISION = "160";
@@ -25228,6 +25230,26 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
     }
   }
 
+  // ../src/lib/history.js
+  function historyEditKey(state) {
+    const s = state || {};
+    const sketch = s.sketch && typeof s.sketch === "object" ? s.sketch : {};
+    return JSON.stringify({
+      shape: s.shape || "",
+      transform: s.transform || null,
+      colors: s.colors || {},
+      extras: s.extras || [],
+      sketch: {
+        segments: Array.isArray(sketch.segments) ? sketch.segments : [],
+        points: Array.isArray(sketch.points) ? sketch.points : []
+      },
+      projection: s.projection === "oblique" ? "oblique" : "perspective",
+      orthoStyle: s.orthoStyle === "axonometric" ? "axonometric" : "oblique",
+      is2D: !!s.is2D,
+      view2D: s.view2D || null
+    });
+  }
+
   // ../src/core/extend.js
   var listeners = /* @__PURE__ */ new Map();
   function onEvent(name, fn) {
@@ -25700,7 +25722,9 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
   var pickNdc = new Vector2();
   provideServices({
     renderer,
-    scene,
+    /* scene 在下面才创建。这里若直接读 scene，esbuild 把 const 降成 var 后
+       拿到的是 undefined，功能模块一用就崩。跟 getSolidGroup 一样改成调用时再取。 */
+    getScene: () => scene,
     getSolidGroup: () => solidGroup,
     getActiveCamera: () => is2D ? camera2D : camera,
     getMmPerUnit: () => mmPerUnit,
@@ -25890,13 +25914,8 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
       }
     }
     syncOrbitEnabled();
-    if (mode === "perspective") {
-      const w = wrap3d.clientWidth, h = wrap3d.clientHeight;
-      if (w > 0 && h > 0) perspectiveCamera.aspect = w / h;
-      perspectiveCamera.updateProjectionMatrix();
-    } else {
-      obliqueCamera.updateProjectionMatrix();
-    }
+    if (mode === "perspective") perspectiveCamera.updateProjectionMatrix();
+    else obliqueCamera.updateProjectionMatrix();
     if (gizmo && !gizmo.hidden) updateGizmoPosition();
     syncProjectionUI();
     syncStageHint();
@@ -26940,8 +26959,21 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
     if (xrayOn && !is2D && xrayFadeRAF === 0) {
       solidMat.opacity = xrayOpacity;
     }
+    scheduleXraySave();
+  }
+  var xraySaveTimer = 0;
+  function flushXraySave() {
+    if (!xraySaveTimer) return;
+    clearTimeout(xraySaveTimer);
+    xraySaveTimer = 0;
     if (projectReady && !isRestoring) autoSaveProject();
   }
+  function scheduleXraySave() {
+    if (!projectReady || isRestoring) return;
+    if (xraySaveTimer) clearTimeout(xraySaveTimer);
+    xraySaveTimer = setTimeout(flushXraySave, 180);
+  }
+  window.addEventListener("pagehide", flushXraySave);
   function syncXrayUI() {
     xrayBtn.setAttribute("aria-checked", xrayOn ? "true" : "false");
     xrayState.textContent = xrayOn ? "\u5F00" : "\u5173";
@@ -27188,6 +27220,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
     if (!is2D && xrayOn) setDashed(!dashedOn);
   });
   xrayTrans.addEventListener("input", () => setXrayTransparency(xrayTrans.value));
+  xrayTrans.addEventListener("change", flushXraySave);
   setXrayTransparency(xrayTrans.value);
   function kbdTag(el2) {
     return el2 && el2.tagName ? el2.tagName.toLowerCase() : "";
@@ -27209,13 +27242,16 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
     return !e.defaultPrevented && !e.altKey && !e.ctrlKey && !e.metaKey;
   }
   function kbdGateSingle(e) {
-    return kbdPlain(e) && !kbdInTextLike(e) && !(sheetOpen || is2D || window.__designOpen || placementActive);
+    return kbdPlain(e) && !kbdInTextLike(e) && !(sheetOpen || is2D || dOpen || placementActive);
   }
   function kbdGateColor(e) {
-    return kbdPlain(e) && !kbdInTextField(e) && !(sheetOpen || window.__designOpen || placementActive);
+    return kbdPlain(e) && !kbdInTextField(e) && !(sheetOpen || dOpen || placementActive);
   }
   function kbdGateUndo(e) {
-    return (e.ctrlKey || e.metaKey) && !e.altKey && !window.__designOpen && !kbdInTextOrControl(e);
+    return (e.ctrlKey || e.metaKey) && !e.altKey && !dOpen && !kbdInTextOrControl(e);
+  }
+  function kbdDesignUndo(e) {
+    return dOpen && (e.ctrlKey || e.metaKey) && !e.altKey && !kbdInTextOrControl(e);
   }
   function kbdKeyIs(e, key) {
     const k = (e.key || "").toLowerCase();
@@ -27241,8 +27277,15 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
         closeDesign();
       }
     } },
+    /* 设计窗自己的撤销，必须比全局 order 40 先命中。全局闸门在设计窗开着时整条关掉，
+       以前没有把按键接过来，所以 Ctrl+Z / Ctrl+Y 在设计窗里什么都不做。 */
+    { order: 10, key: "z", when: (e) => kbdDesignUndo(e), run: (e) => {
+      if (e.shiftKey) redoDesign();
+      else undoDesign();
+    }, prevent: true },
+    { order: 10, key: "y", when: (e) => kbdDesignUndo(e) && !e.shiftKey, run: () => redoDesign(), prevent: true },
     /* 20 Escape 分级：原实现不判 defaultPrevented、不判修饰键、不看输入框 */
-    { order: 20, key: "escape", prevent: false, when: () => !window.__designOpen, run: () => {
+    { order: 20, key: "escape", prevent: false, when: () => !dOpen, run: () => {
       if (placementActive) {
         stopPlacement();
         return;
@@ -27283,7 +27326,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
       const tag = t && t.tagName ? t.tagName.toLowerCase() : "";
       if (tag === "input" || tag === "textarea" || tag === "select") return true;
       if (t && t.isContentEditable) return true;
-      return !!window.__designOpen || sheetOpen;
+      return dOpen || sheetOpen;
     }
   });
   function dvDispatch(e) {
@@ -27816,6 +27859,20 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
   var dMode = null;
   var dOpen = false;
   var dUndo = [];
+  var dRedo = [];
+  function setDesignOpen(open) {
+    dOpen = !!open;
+  }
+  Object.defineProperty(window, "__designOpen", {
+    configurable: true,
+    enumerable: true,
+    get() {
+      return dOpen;
+    },
+    set(v) {
+      dOpen = !!v;
+    }
+  });
   var dSelectMode = false;
   var dConnPicks = [];
   var dDrawTool = null;
@@ -27884,19 +27941,48 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
   }
   function designRetarget(oldObj, newObj) {
     if (!oldObj || !newObj || oldObj === newObj) return;
-    dUndo.forEach((r) => {
+    const walk = (r) => {
       if (!r) return;
       if (r.obj === oldObj) r.obj = newObj;
       if (Array.isArray(r.recs)) r.recs.forEach((x) => {
         if (x && x.obj === oldObj) x.obj = newObj;
       });
-    });
+    };
+    dUndo.forEach(walk);
+    dRedo.forEach(walk);
+  }
+  function syncDesignUndoUI() {
+    const u = document.getElementById("designUndoBtn");
+    const r = document.getElementById("designRedoBtn");
+    if (u) u.disabled = dUndo.length === 0;
+    if (r) r.disabled = dRedo.length === 0;
+  }
+  function pushDesignUndo(act) {
+    dUndo.push(act);
+    if (dUndo.length > 500) dUndo.splice(0, dUndo.length - 500);
+    dRedo = [];
+    syncDesignUndoUI();
+  }
+  function removeDesignObject(obj) {
+    if (!obj) return;
+    if (dT && dT.object === obj) dT.detach();
+    if (dS) dS.remove(obj);
+    dObjs = dObjs.filter((o) => o !== obj);
+    disposeDesignObject(obj);
+  }
+  function placeRebuiltDesign(rec) {
+    const o = rebuildDesignObject(rec);
+    if (!o || !dS) return null;
+    designRetarget(rec.obj, o);
+    dS.add(o);
+    if (dObjs.indexOf(o) < 0) dObjs.push(o);
+    return o;
   }
   function buildDesignUI() {
     const overlay = document.createElement("div");
     overlay.className = "design-overlay";
     overlay.id = "designOverlay";
-    overlay.innerHTML = '<div class="design-panel" role="dialog" aria-modal="true" aria-label="\u4E09\u7EF4\u8BBE\u8BA1\u56FE\u5F62"><div class="design-head"><div><h2>\u8BBE\u8BA1\u56FE\u5F62 \xB7 \u4E09\u7EF4\u8349\u56FE</h2><span class="sub">\u9009\u300C\u7EBF\u6BB5 / \u5706 / \u70B9\u300D\u5728\u57FA\u51C6\u9762\u753B\u56FE \xB7 \u53EF\u79FB\u52A8/\u65CB\u8F6C/\u7F29\u653E \xB7 \u5B8C\u6210\u5E76\u53E0\u52A0\u5230\u5F53\u524D\u6A21\u578B</span></div><button class="x" type="button" id="designClose" aria-label="\u5173\u95ED">\u2715</button></div><div class="design-body"><div class="design-tools" id="designTools"></div><div class="design-canvas-wrap" id="designCanvas"><div class="design-badge">\u4E09\u7EF4\u7A7A\u95F4 \xB7 \u7269\u4F53 0</div><button class="d-quit" type="button" id="designQuit">\u9000\u51FA\u7ED8\u56FE</button></div></div><div class="design-actions"><button type="button" id="designUndoBtn">\u64A4\u9500\u4E0A\u4E00\u6B65</button><button type="button" id="designClearBtn">\u6E05\u7A7A\u5F53\u524D\u8349\u56FE</button><button type="button" class="design-submit" id="designApplyBtn">\u5B8C\u6210\u5E76\u5E94\u7528\u5230\u89C6\u56FE\u53F0</button></div><div class="design-foot"><span>\u5DE6\u952E\u65CB\u8F6C \xB7 \u6EDA\u8F6E\u7F29\u653E \xB7 \u53F3\u952E\u9000\u51FA</span><span>W \u79FB\u52A8 \xB7 E \u65CB\u8F6C \xB7 R \u7F29\u653E \xB7 Delete \u5220\u9664 \xB7 Esc \u5173\u95ED</span></div></div>';
+    overlay.innerHTML = '<div class="design-panel" role="dialog" aria-modal="true" aria-label="\u4E09\u7EF4\u8BBE\u8BA1\u56FE\u5F62"><div class="design-head"><div><h2>\u8BBE\u8BA1\u56FE\u5F62 \xB7 \u4E09\u7EF4\u8349\u56FE</h2><span class="sub">\u9009\u300C\u7EBF\u6BB5 / \u5706 / \u70B9\u300D\u5728\u57FA\u51C6\u9762\u753B\u56FE \xB7 \u53EF\u79FB\u52A8/\u65CB\u8F6C/\u7F29\u653E \xB7 \u5B8C\u6210\u5E76\u53E0\u52A0\u5230\u5F53\u524D\u6A21\u578B</span></div><button class="x" type="button" id="designClose" aria-label="\u5173\u95ED">\u2715</button></div><div class="design-body"><div class="design-tools" id="designTools"></div><div class="design-canvas-wrap" id="designCanvas"><div class="design-badge">\u4E09\u7EF4\u7A7A\u95F4 \xB7 \u7269\u4F53 0</div><button class="d-quit" type="button" id="designQuit">\u9000\u51FA\u7ED8\u56FE</button></div></div><div class="design-actions"><button type="button" id="designUndoBtn">\u64A4\u9500\u4E0A\u4E00\u6B65</button><button type="button" id="designRedoBtn">\u91CD\u505A</button><button type="button" id="designClearBtn">\u6E05\u7A7A\u5F53\u524D\u8349\u56FE</button><button type="button" class="design-submit" id="designApplyBtn">\u5B8C\u6210\u5E76\u5E94\u7528\u5230\u89C6\u56FE\u53F0</button></div><div class="design-foot"><span>\u5DE6\u952E\u65CB\u8F6C \xB7 \u6EDA\u8F6E\u7F29\u653E \xB7 \u53F3\u952E\u9000\u51FA</span><span>W \u79FB\u52A8 \xB7 E \u65CB\u8F6C \xB7 R \u7F29\u653E \xB7 Delete \u5220\u9664 \xB7 Ctrl+Z \u64A4\u9500 \xB7 Ctrl+Y \u91CD\u505A \xB7 Esc \u5173\u95ED</span></div></div>';
     document.body.appendChild(overlay);
     overlay.addEventListener("click", (e) => {
       if (e.target === overlay) closeDesign();
@@ -27917,7 +28003,9 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
     });
     fillDesignTools();
     overlay.querySelector("#designUndoBtn").addEventListener("click", undoDesign);
+    overlay.querySelector("#designRedoBtn").addEventListener("click", redoDesign);
     overlay.querySelector("#designClearBtn").addEventListener("click", clearDesign);
+    syncDesignUndoUI();
     overlay.querySelector("#designApplyBtn").addEventListener("click", applyDesign);
     return overlay;
   }
@@ -28728,7 +28816,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
         const rod = makeDesignLine(dDrawStart, pt);
         dS.add(rod);
         dObjs.push(rod);
-        dUndo.push({ type: "add", obj: rod });
+        pushDesignUndo({ type: "add", obj: rod });
         selectDesignObj(rod);
         refreshDesignHistory();
         refreshSnapCandidates();
@@ -28749,7 +28837,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
           const c = makeDesignCircle(dDrawStart, r);
           dS.add(c);
           dObjs.push(c);
-          dUndo.push({ type: "add", obj: c });
+          pushDesignUndo({ type: "add", obj: c });
           selectDesignObj(c);
           refreshDesignHistory();
           refreshSnapCandidates();
@@ -28783,7 +28871,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
     const p = makeDesignPoint(pos);
     dS.add(p);
     dObjs.push(p);
-    dUndo.push({ type: "add", obj: p });
+    pushDesignUndo({ type: "add", obj: p });
     selectDesignObj(p);
     refreshDesignHistory();
     refreshSnapCandidates();
@@ -28802,51 +28890,66 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
   function deleteSelectedDesign() {
     if (!dSel) return;
     const target = dSel;
-    if (dT) dT.detach();
-    dSel = null;
-    dS.remove(target);
     const rec = designUndoRecord(target);
-    dUndo.push({ type: "del", obj: rec.obj, src: rec.src, trs: rec.trs });
-    dObjs = dObjs.filter((o) => o !== target);
-    disposeDesignObject(target);
+    dSel = null;
+    removeDesignObject(target);
+    pushDesignUndo({ type: "del", obj: rec.obj, src: rec.src, trs: rec.trs });
     refreshSnapCandidates();
     refreshDesignHistory();
     updateDesignStatus();
+  }
+  function finishDesignHistoryEdit() {
+    dConnPicks = [];
+    refreshSnapCandidates();
+    refreshDesignHistory();
+    updateDesignStatus();
+    markToolButtons();
+    syncDesignUndoUI();
   }
   function undoDesign() {
     if (!dUndo.length) return;
     if (dDrawStart || dDrawPreview) cancelDraw();
     const act = dUndo.pop();
     if (act.type === "add") {
-      dS.remove(act.obj);
-      dObjs = dObjs.filter((o) => o !== act.obj);
-      if (dT && dT.object === act.obj) dT.detach();
-      disposeDesignObject(act.obj);
+      const rec = designUndoRecord(act.obj);
+      removeDesignObject(act.obj);
+      dRedo.push({ type: "add", src: rec.src, trs: rec.trs });
     } else if (act.type === "del") {
-      const o = rebuildDesignObject(act);
-      if (o) {
-        designRetarget(act.obj, o);
-        dS.add(o);
-        if (dObjs.indexOf(o) < 0) dObjs.push(o);
-      }
+      const o = placeRebuiltDesign(act);
+      if (o) dRedo.push({ type: "del", obj: o, src: act.src, trs: designTrsOf(o) });
     } else if (act.type === "clear") {
       const back = [];
       (act.recs || []).forEach((rec) => {
         const o = rebuildDesignObject(rec);
-        if (o) {
-          designRetarget(rec.obj, o);
-          dS.add(o);
-          back.push(o);
-        }
+        if (!o) return;
+        designRetarget(rec.obj, o);
+        dS.add(o);
+        back.push(o);
       });
       dObjs = back;
+      dRedo.push({ type: "clear", recs: back.map((o) => designUndoRecord(o)) });
     }
-    dConnPicks = [];
-    if (dUndo.length > 500) dUndo.splice(0, dUndo.length - 500);
-    refreshSnapCandidates();
-    refreshDesignHistory();
-    updateDesignStatus();
-    markToolButtons();
+    finishDesignHistoryEdit();
+  }
+  function redoDesign() {
+    if (!dRedo.length) return;
+    if (dDrawStart || dDrawPreview) cancelDraw();
+    const act = dRedo.pop();
+    if (act.type === "add") {
+      const o = placeRebuiltDesign(act);
+      if (o) dUndo.push({ type: "add", obj: o });
+    } else if (act.type === "del") {
+      const rec = designUndoRecord(act.obj);
+      removeDesignObject(act.obj);
+      dUndo.push({ type: "del", obj: rec.obj, src: rec.src, trs: rec.trs });
+    } else if (act.type === "clear") {
+      const recs = dObjs.map((o) => designUndoRecord(o));
+      dObjs.slice().forEach((o) => removeDesignObject(o));
+      dObjs = [];
+      dSel = null;
+      dUndo.push({ type: "clear", recs });
+    }
+    finishDesignHistoryEdit();
   }
   function clearDesign() {
     if (!dObjs.length && !dDrawTool && !dDrawStart && !dConnPicks.length) return;
@@ -28855,7 +28958,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
     cancelDraw();
     dDrawTool = null;
     markToolButtons();
-    if (dObjs.length) dUndo.push({ type: "clear", recs: dObjs.map((o) => designUndoRecord(o)) });
+    if (dObjs.length) pushDesignUndo({ type: "clear", recs: dObjs.map((o) => designUndoRecord(o)) });
     dObjs.forEach((o) => {
       dS.remove(o);
       disposeDesignObject(o);
@@ -28873,7 +28976,6 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
     if (dT) dT.detach();
     cancelDraw();
     dDrawTool = null;
-    if (dObjs.length) dUndo.push({ type: "clear", recs: dObjs.map((o) => designUndoRecord(o)) });
     dObjs.forEach((o) => {
       dS.remove(o);
       disposeDesignObject(o);
@@ -28882,6 +28984,8 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
     dSel = null;
     dConnPicks = [];
     dUndo = [];
+    dRedo = [];
+    syncDesignUndoUI();
     setSnapHit(null);
     refreshSnapCandidates();
     markToolButtons();
@@ -28946,7 +29050,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
     const l = makeDesignLine(a, b);
     dS.add(l);
     dObjs.push(l);
-    dUndo.push({ type: "add", obj: l });
+    pushDesignUndo({ type: "add", obj: l });
     selectDesignObj(l);
     refreshDesignHistory();
     refreshSnapCandidates();
@@ -29029,8 +29133,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
     if (colorMode || colorPanelOpen) exitColorMode();
     if (!dOverlay) dOverlay = buildDesignUI();
     dOverlay.classList.add("on");
-    dOpen = true;
-    window.__designOpen = true;
+    setDesignOpen(true);
     initDesignEngine();
     seedDesignFromSketch();
     refreshSnapCandidates();
@@ -29054,8 +29157,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
     cancelDraw();
     setSnapHit(null);
     dOverlay.classList.remove("on");
-    dOpen = false;
-    window.__designOpen = false;
+    setDesignOpen(false);
     if (dT) dT.detach();
     designOpenBtn.setAttribute("aria-expanded", "false");
     designOpenBtn.focus({ preventScroll: true });
@@ -29116,14 +29218,14 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
     const v = findView(key);
     if (!v) return;
     if (is2D) leave2D();
-    if (orthoStyle === "axonometric") setProjectionMode("perspective", false);
-    resetOrthoStyle();
+    if (orthoStyle !== "axonometric") resetOrthoStyle();
     const dir = new Vector3(v.dir[0], v.dir[1], v.dir[2]).normalize();
     camera.up.set(v.up[0], v.up[1], v.up[2]);
     camera.position.copy(dir.multiplyScalar(fitDistance()));
     camera.lookAt(0, 0, 0);
     controls.target.set(0, 0, 0);
     controls.update();
+    if (projectionMode === "oblique") camera.updateProjectionMatrix();
     applyDashedState();
     renderLive();
     updateReadout();
@@ -29242,7 +29344,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
     }
     const key = detectViewKey();
     const dirName = key ? findView(key).name : "\u81EA\u7531\u89C6\u89D2";
-    const projName = projectionMode === "oblique" ? "\u659C\u4E8C\u6D4B" : "\u900F\u89C6";
+    const projName = projectionMode === "oblique" ? orthoStyle === "axonometric" ? "\u6B63\u7B49\u8F74\u6D4B" : "\u659C\u4E8C\u6D4B" : "\u900F\u89C6";
     currentTag = projName + " \xB7 " + dirName;
     viewTag.textContent = currentTag;
     projFoot.textContent = projectionMode === "oblique" ? orthoStyle === "axonometric" ? "\u6B63\u7B49\u8F74\u6D4B \xB7 \u5E73\u884C\u6295\u5F71" : "\u659C\u4E8C\u6D4B \xB7 \u65E0\u706D\u70B9" : "\u706D\u70B9\u900F\u89C6 \xB7 \u6709\u706D\u70B9";
@@ -29389,7 +29491,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
     const moved = viewSignalChanged();
     const xrayBusy = !!xrayFadeRAF;
     const mainNeed = frameDirty || moving || moved || xrayBusy;
-    const designNeed = !!window.__designOpen;
+    const designNeed = dOpen;
     frameDirty = false;
     if (mainNeed) {
       drawMainDimensions();
@@ -29662,6 +29764,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
       extras: cloneExtraItems(),
       sketch: { segments: sketchSegments.slice(), points: sketchPoints.slice() },
       projection: projectionMode,
+      orthoStyle: orthoStyle === "axonometric" ? "axonometric" : "oblique",
       is2D: !!is2D,
       view2D: view2D || null,
       cam3: cameraSnapshot(camera, controls),
@@ -29809,6 +29912,8 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
       extras,
       sketch: { segments, points },
       projection: raw.projection === "oblique" ? "oblique" : "perspective",
+      /* 旧档没有这个字段：按当时的行为当成斜二测（正等轴测不会被猜出来） */
+      orthoStyle: raw.orthoStyle === "axonometric" ? "axonometric" : "oblique",
       is2D: !!view2D2,
       view2D: view2D2,
       cam3,
@@ -29847,14 +29952,42 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
     invalidateFitRadius();
     syncProjections();
   }
-  function restoreState(state) {
+  function viewModeSignature(state) {
+    const want2D = !!(state && state.is2D && findView(state.view2D));
+    return {
+      projection: state && state.projection === "oblique" ? "oblique" : "perspective",
+      orthoStyle: state && state.orthoStyle === "axonometric" ? "axonometric" : "oblique",
+      is2D: want2D,
+      view2D: want2D ? state.view2D : null
+    };
+  }
+  function sameViewMode(state) {
+    const a = viewModeSignature(state);
+    const b = viewModeSignature({
+      projection: projectionMode,
+      orthoStyle,
+      is2D,
+      view2D
+    });
+    return a.projection === b.projection && a.orthoStyle === b.orthoStyle && a.is2D === b.is2D && a.view2D === b.view2D;
+  }
+  function applySavedOrthoStyle(state) {
+    if (!state || state.orthoStyle !== "axonometric" || projectionMode !== "oblique") return;
+    orthoStyle = "axonometric";
+    obliqueCamera.updateProjectionMatrix();
+    syncProjectionUI();
+  }
+  function restoreState(state, opts) {
     if (!state || !SHAPE_DEFS.some((s) => s.id === state.shape)) return false;
+    const keepCamera = !!(opts && opts.keepCamera);
+    const viewSame = keepCamera && sameViewMode(state);
+    const held2D = keepCamera && is2D ? cameraSnapshot(camera2D, controls2D) : null;
     const wasRestoring = isRestoring;
     isRestoring = true;
     try {
       if (fixedMode) setFixedMode(false);
-      if (is2D) leave2D();
-      setProjectionMode(state.projection === "oblique" ? "oblique" : "perspective", false);
+      if (!viewSame && is2D) leave2D();
+      if (!viewSame) setProjectionMode(state.projection === "oblique" ? "oblique" : "perspective", false);
       shapeFaceColors.clear();
       const colors = state.colors || {};
       Object.keys(colors).forEach((id) => {
@@ -29869,13 +30002,16 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
       const sketch = state.sketch || {};
       sketchSegments = Array.isArray(sketch.segments) ? sketch.segments.slice() : [];
       sketchPoints = Array.isArray(sketch.points) ? sketch.points.slice() : [];
-      buildShape(state.shape);
+      buildShape(state.shape, keepCamera ? { keepView: true } : void 0);
       syncShapeButtons();
       applyTransformSnapshot(state.transform || IDENTITY_TRANSFORM);
-      if (state.cam3) applyCameraSnapshot(camera, controls, state.cam3);
-      if (state.is2D && findView(state.view2D)) {
+      if (!keepCamera && state.cam3) applyCameraSnapshot(camera, controls, state.cam3);
+      if (!viewSame) applySavedOrthoStyle(state);
+      if (!viewSame && state.is2D && findView(state.view2D)) {
         enter2D(state.view2D);
-        if (state.cam2) applyCameraSnapshot(camera2D, controls2D, state.cam2);
+        if (!keepCamera && state.cam2) applyCameraSnapshot(camera2D, controls2D, state.cam2);
+      } else if (held2D && is2D) {
+        applyCameraSnapshot(camera2D, controls2D, held2D);
       }
       updateReadout();
       renderLive();
@@ -29968,24 +30104,18 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
   function pushHistory() {
     if (!projectReady || isRestoring) return;
     const state = captureState();
+    const prev = historyIndex >= 0 ? history[historyIndex] : null;
+    if (prev && historyEditKey(prev) === historyEditKey(state)) {
+      prev.cam3 = state.cam3;
+      prev.cam2 = state.cam2;
+      historySignatures.delete(prev);
+      autoSaveProject();
+      return;
+    }
     let serialized = "";
     try {
       serialized = JSON.stringify(state);
     } catch (err) {
-      return;
-    }
-    const prev = historyIndex >= 0 ? history[historyIndex] : null;
-    let prevSerialized = prev ? historySignatures.get(prev) : null;
-    if (prev && typeof prevSerialized !== "string") {
-      try {
-        prevSerialized = JSON.stringify(prev);
-        historySignatures.set(prev, prevSerialized);
-      } catch (err) {
-        prevSerialized = null;
-      }
-    }
-    if (prev && prevSerialized === serialized) {
-      autoSaveProject();
       return;
     }
     history = history.slice(0, historyIndex + 1);
@@ -30005,7 +30135,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
   function undo() {
     if (historyIndex <= 0) return;
     historyIndex--;
-    restoreState(history[historyIndex]);
+    restoreState(history[historyIndex], { keepCamera: true });
     updateHistoryUI();
     autoSaveProject();
     if (sheetOpen) requestAnimationFrame(renderSheet);
@@ -30013,7 +30143,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
   function redo() {
     if (historyIndex < 0 || historyIndex >= history.length - 1) return;
     historyIndex++;
-    restoreState(history[historyIndex]);
+    restoreState(history[historyIndex], { keepCamera: true });
     updateHistoryUI();
     autoSaveProject();
     if (sheetOpen) requestAnimationFrame(renderSheet);
