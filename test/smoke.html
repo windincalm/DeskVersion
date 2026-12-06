@@ -77,6 +77,11 @@ async function run(){
   log('标准视向按钮', std.length === 6, std.length + ' 个');
   for (const b of std){ click(b); await sleep(90); }
   log('切完 6 视向无异常', errs.length === 0, errs.join(' | '));
+  log('只切换视向不占撤销', q('#undoBtn').disabled);
+  click(q('#projOblique')); await sleep(250);
+  log('切换投影可以撤销', !q('#undoBtn').disabled && q('#projOblique').classList.contains('is-on'));
+  click(q('#undoBtn')); await sleep(250);
+  log('撤销投影回到透视', q('#projPersp').classList.contains('is-on') && q('#undoBtn').disabled);
 
   // 3 六个形体
   click(d.querySelector('.dock-tabbtn[data-group="build"]')); await sleep(120);
@@ -110,6 +115,12 @@ async function run(){
   click(d.querySelector('.dock-tabbtn[data-group="build"]')); await sleep(120);
   click(q('#designOpenBtn')); await sleep(700);
   log('设计窗打开', !!w.__designOpen);
+  const errBeforeKeys = errs.length;
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'y', ctrlKey: true, bubbles: true, cancelable: true }));
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Z', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+  await sleep(80);
+  log('设计窗撤销重做键', !!w.__designOpen && errs.length === errBeforeKeys);
   click(d.querySelector('#designOverlay #designClose')); await sleep(450);
   log('设计窗关闭', !w.__designOpen);
 
@@ -142,6 +153,42 @@ async function run(){
     await sleep(250);
     log('Esc 退出工具', w.getComputedStyle(q('#measureLayer')).display === 'none');
   }
+
+  // 6.6 正等轴测下点标准视向，投影方式保持不变
+  click(d.querySelector('.dock-tabbtn[data-group="view"]')); await sleep(150);
+  click(q('#projAxon')); await sleep(400);
+  log('进入正等轴测', q('#projAxon').classList.contains('is-on') && !q('#projPersp').classList.contains('is-on'));
+  click(d.querySelector('#stdBtns .btn')); await sleep(350);
+  log('标准视向保持正等轴测', q('#projAxon').classList.contains('is-on') && (q('#projFoot').textContent || '').indexOf('正等轴测') >= 0, q('#projFoot').textContent);
+  click(q('#projPersp')); await sleep(250);
+
+  // 6.7 场景服务是 getter，不是启动时抄下来的 undefined
+  const sv = w.__DV && w.__DV.services;
+  const sceneOk = !!(sv && typeof sv.getScene === 'function' && sv.getScene() && sv.getScene().isScene);
+  log('getScene 指向场景', sceneOk);
+  log('services.scene 不再是快照', !!sv && !Object.prototype.hasOwnProperty.call(sv, 'scene'));
+
+  // 6.8 透明度滑杆：拖动中不写工程，松手写一次
+  let projWrites = 0;
+  const storageProto = Object.getPrototypeOf(w.localStorage);
+  const origSetItem = storageProto.setItem;
+  storageProto.setItem = function(k, v){
+    if (k === 'orthographicLab.project.v1') projWrites++;
+    return origSetItem.call(this, k, v);
+  };
+  const slider = q('#xrayTrans');
+  slider.value = '70';
+  slider.dispatchEvent(new w.Event('input', { bubbles: true }));
+  slider.value = '74';
+  slider.dispatchEvent(new w.Event('input', { bubbles: true }));
+  slider.value = '78';
+  slider.dispatchEvent(new w.Event('input', { bubbles: true }));
+  await sleep(40);
+  log('透明度拖动未连写', projWrites === 0, 'writes=' + projWrites);
+  slider.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await sleep(40);
+  log('透明度松手后保存', projWrites === 1, 'writes=' + projWrites);
+  storageProto.setItem = origSetItem;
 
   // 7 撤销 / 存档
   click(d.querySelector('.dock-tabbtn[data-group="project"]')); await sleep(120);

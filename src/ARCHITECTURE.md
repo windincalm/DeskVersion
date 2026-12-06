@@ -5,7 +5,7 @@
 ## 分层
 
 ```
-template.html          DOM + CSS，只放结构，不放逻辑
+template.html          DOM。样式在 styles/app.css，构建时内联回 <style>
         │
 app.js                 应用装配：场景、相机、渲染循环、存档、把 services 注入内核
         │
@@ -56,7 +56,7 @@ Esc 自动退出当前工具。`app.js` 一行都不用改。
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `renderer` | WebGLRenderer | 取 `domElement`、尺寸、截图 |
-| `scene` | Scene | 只读场景引用 |
+| `getScene()` | `() => Scene` | 主场景。调用时再取，不要缓存；不要改成直接传 `scene` |
 | `getSolidGroup()` | `() => Group` | 当前实体组，切换形体会变，别缓存 |
 | `getActiveCamera()` | `() => Camera` | 二维/三维自动切换后的相机 |
 | `getMmPerUnit()` | `() => number` | 当前比例（1 单位 = N 毫米） |
