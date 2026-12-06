@@ -1,0 +1,12 @@
+# 统一换行，避免 Windows 与 macOS 的 CRLF/LF 打架
+* text=auto eol=lf
+
+# 二进制文件不要尝试合并
+*.png binary
+*.ico binary
+*.dll binary
+*.exe binary
+*.nupkg binary
+
+# 构建产物在 GitHub 上按文本显示，但统计语言时当生成代码
+dist/*.html linguist-generated=true

@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>DeskVersion 冒烟测试</title>
+<style>
+  body{font:13px/1.7 "Microsoft YaHei",system-ui,sans-serif;margin:0;background:#f4f4ef;color:#171c1b}
+  header{padding:10px 16px;background:#171c1b;color:#fafaf5;display:flex;gap:16px;align-items:center}
+  header b{font-weight:600;letter-spacing:.06em}
+  #sum{font-family:ui-monospace,Consolas,monospace}
+  main{display:flex;flex-direction:column;gap:10px;padding:10px;align-items:stretch}
+  #log{flex:0 0 auto;background:#fff;border:1px solid #cfcec4;padding:8px 10px;max-height:30vh;overflow:auto}
+  .row{display:flex;gap:8px;border-bottom:1px dashed #e2e1d8;padding:3px 0}
+  .tag{flex:0 0 44px;font-family:ui-monospace,Consolas,monospace;font-weight:600}
+  .pass{color:#2f6b3f}.fail{color:#a6472b}
+  iframe{width:100%;height:64vh;border:1px solid #cfcec4;background:#fff}
+</style>
+</head>
+<body>
+<header><b>DeskVersion 冒烟测试</b><span id="sum">running…</span></header>
+<main>
+  <div id="log"></div>
+  <iframe id="app" src="/dist/DeskVersion.html"></iframe>
+</main>
+<script>
+const rows = [];
+function log(tag, ok, note){
+  rows.push({tag, ok, note});
+  const d = document.createElement('div');
+  d.className = 'row';
+  d.innerHTML = '<span class="tag ' + (ok ? 'pass' : 'fail') + '">' + (ok ? 'PASS' : 'FAIL') + '</span>' +
+                '<span>' + tag + (note ? ' — ' + note : '') + '</span>';
+  document.getElementById('log').appendChild(d);
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const frame = document.getElementById('app');
+
+async function waitFor(check, timeout = 20000){
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeout){
+    try { if (check()) return true; } catch (e){ /* 跨域/未就绪 */ }
+    await new Promise(r => setTimeout(r, 200));
+  }
+  return false;
+}
+
+frame.addEventListener('load', () => setTimeout(run, 500));
+
+async function run(){
+  const ready = await waitFor(() => {
+    const d = frame.contentDocument;
+    return d && d.querySelector('#wrap3d canvas') && d.querySelector('.brand p');
+  });
+  if (!ready){
+    log('应用加载', false, '20 秒内没等到画布');
+    document.getElementById('sum').textContent = '应用未加载';
+    return;
+  }
+  await new Promise(r => setTimeout(r, 1200));
+
+  const w = frame.contentWindow;
+  const d = frame.contentDocument;
+  const q = s => d.querySelector(s);
+  const click = el => el && el.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const errs = [];
+  w.addEventListener('error', e => errs.push(e.message));
+
+  // 1 基础渲染
+  const canvases = d.querySelectorAll('canvas').length;
+  log('主画布 + 小窗数', canvases === 6, 'canvas=' + canvases);
+  log('标题', d.title.includes('DeskVersion'), d.title);
+  log('版本号', /v\d+\.\d+\.\d+/.test(d.querySelector('.brand p').textContent), d.querySelector('.brand p').textContent.trim());
+
+  // 2 六个标准视向
+  const std = [...d.querySelectorAll('#stdBtns .btn')];
+  log('标准视向按钮', std.length === 6, std.length + ' 个');
+  for (const b of std){ click(b); await sleep(90); }
+  log('切完 6 视向无异常', errs.length === 0, errs.join(' | '));
+
+  // 3 六个形体
+  click(d.querySelector('.dock-tabbtn[data-group="build"]')); await sleep(120);
+  const shapes = [...d.querySelectorAll('#shapeBtns .btn')];
+  log('形体按钮', shapes.length === 6, shapes.length + ' 个');
+  for (const b of shapes){ click(b); await sleep(160); }
+  log('切完 6 形体无异常', errs.length === 0, errs.join(' | '));
+
+  // 4 二维视图 + 尺寸
+  click(d.querySelector('.dock-tabbtn[data-group="view"]')); await sleep(120);
+  const plates = [...d.querySelectorAll('.plate')];
+  click(plates[0]); await sleep(800);
+  log('进入二维视图', !!d.querySelector('.plate.is-2d-active'));
+  click(d.querySelector('.dock-tabbtn[data-group="annotate"]')); await sleep(120);
+  if (q('#dimBtn').getAttribute('aria-pressed') !== 'true'){ click(q('#dimBtn')); await sleep(400); }
+  log('尺寸标注出现', q('#dimLayer').childElementCount > 0, q('#dimLayer').childElementCount + ' 节点');
+  click(plates[3]); await sleep(600);
+  log('退回三维', !d.querySelector('.plate.is-2d-active'));
+
+  // 5 图纸 + 导出按钮
+  click(d.querySelector('.dock-tabbtn[data-group="drawing"]')); await sleep(120);
+  click(q('#sheetBtn')); await sleep(800);
+  log('图纸打开', !q('#sheetOverlay').hidden);
+  log('图纸尺寸层', q('#sheetDims').childElementCount > 0, q('#sheetDims').childElementCount + ' 节点');
+  const exp = q('#sheetExport');
+  log('图纸导出按钮在位', !!exp && exp.getBoundingClientRect().width > 0);
+  click(q('#sheetClose')); await sleep(250);
+  log('图纸关闭', q('#sheetOverlay').hidden);
+
+  // 6 设计窗
+  click(d.querySelector('.dock-tabbtn[data-group="build"]')); await sleep(120);
+  click(q('#designOpenBtn')); await sleep(700);
+  log('设计窗打开', !!w.__designOpen);
+  click(d.querySelector('#designOverlay #designClose')); await sleep(450);
+  log('设计窗关闭', !w.__designOpen);
+
+  // 6.5 扩展内核：测量工具
+  click(d.querySelector('.dock-tabbtn[data-group="build"]')); await sleep(150);
+  const featBtn = d.querySelector('#toolBtns .feat-btn');
+  log('功能按钮由内核生成', !!featBtn, featBtn ? featBtn.textContent : '无');
+  if (featBtn){
+    /* 用长方体 + 主视图做测量：形状最规整，中心区域必有实体，命中点稳定 */
+    click(d.querySelectorAll('#shapeBtns .btn')[0]); await sleep(300);
+    click(d.querySelector('.dock-tabbtn[data-group="view"]')); await sleep(150);
+    click(d.querySelectorAll('#stdBtns .btn')[0]); await sleep(600);
+    click(q('#projPersp')); await sleep(500);   /* 回到透视，正交下模型位置不同 */
+    click(d.querySelector('.dock-tabbtn[data-group="build"]')); await sleep(150);
+    click(featBtn); await sleep(350);
+    log('测量工具激活', w.getComputedStyle(q('#measureLayer')).display === 'block');
+    const cv = q('#wrap3d canvas');
+    const rc = cv.getBoundingClientRect();
+    const cx = rc.x + rc.width / 2, cy = rc.y + rc.height / 2;
+    const fire = (x, y) => {
+      cv.dispatchEvent(new w.PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: 1, pointerId: 1, isPrimary: true }));
+      cv.dispatchEvent(new w.PointerEvent('pointerup', { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, pointerId: 1, isPrimary: true }));
+    };
+    /* 宽屏下 dock 占右侧，模型居中在左侧可见区：取画布中心再往左偏 */
+    fire(cx - 180, cy - 25); await sleep(280);
+    fire(cx - 110, cy + 35); await sleep(350);
+    const txt = d.querySelector('#measureLayer text');
+    log('测量出距离', !!txt, txt ? txt.textContent : '没命中模型');
+    w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await sleep(250);
+    log('Esc 退出工具', w.getComputedStyle(q('#measureLayer')).display === 'none');
+  }
+
+  // 7 撤销 / 存档
+  click(d.querySelector('.dock-tabbtn[data-group="project"]')); await sleep(120);
+  click(q('#undoBtn')); await sleep(150);
+  click(q('#redoBtn')); await sleep(150);
+  let saved = '';
+  try { saved = w.localStorage.getItem('orthographicLab.project.v1') || ''; } catch (e){ saved = 'ERR'; }
+  log('工程自动保存', saved.length > 100, saved.length + ' 字符');
+
+  // 8 控制台无异常
+  log('全程无 JS 异常', errs.length === 0, errs.join(' | ') || '无');
+
+  const pass = rows.filter(r => r.ok).length;
+  document.getElementById('sum').textContent = pass + ' / ' + rows.length + ' 通过' + (pass === rows.length ? ' ✅' : ' ❌');
+}
+</script>
+</body>
+</html>

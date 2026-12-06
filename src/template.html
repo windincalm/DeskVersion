@@ -1,0 +1,1225 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeskVersion · 机械制图视图工具</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23171C1B'/%3E%3Cpath d='M16 7l9 5v10l-9 5-9-5V12z' fill='none' stroke='%23F3F2EB' stroke-width='1.6'/%3E%3Cpath d='M7 12l9 5 9-5M16 17v10' stroke='%23F3F2EB' stroke-width='1.2' opacity='.65'/%3E%3C/svg%3E">
+<style>
+:root{
+  --ink:#171c1b;
+  --ink-2:#3f4845;
+  /* 5.39:1 on --card / 4.85:1 on --paper，保持同一冷灰偏绿的色相，只是压掉亮度 */
+  --ink-3:#616966;
+  --paper:#efeee7;
+  --card:#fafaf5;
+  --line:#cfcec4;
+  --line-2:#e2e1d8;
+  --accent:#2c5c7e;
+  --accent-2:#e4ebf0;
+  --accent-3:#244c69;
+  --signal:#a6472b;
+}
+*{box-sizing:border-box}
+[hidden]{display:none !important}
+html,body{margin:0;height:100%}
+body{
+  font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Source Han Sans SC",system-ui,sans-serif;
+  background:var(--paper);color:var(--ink);-webkit-font-smoothing:antialiased;
+  font-size:14px;line-height:1.5;overflow:hidden;
+}
+.page{height:100%;display:flex;flex-direction:column}
+
+/* ===== 顶栏 ===== */
+header{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:8px 14px;background:var(--card);border-bottom:1px solid var(--ink);flex:0 0 auto;
+}
+.brand{display:flex;align-items:center;gap:9px;min-width:0}
+.brand .mark{width:24px;height:24px;flex:0 0 auto}
+.brand h1{margin:0;font-size:16px;font-weight:600;letter-spacing:.04em;line-height:1.2;white-space:nowrap}
+.brand p{margin:2px 0 0;font-size:10.5px;color:var(--ink-3);letter-spacing:.06em;white-space:nowrap}
+.tag{
+  font-family:ui-monospace,"SF Mono",Consolas,"Courier New",monospace;
+  font-size:10.5px;letter-spacing:.08em;color:var(--ink-2);
+  border:1px solid var(--line);padding:4px 7px;white-space:nowrap;flex:0 0 auto;
+}
+
+/* ===== 大窗口 ===== */
+main{flex:1;min-height:0;padding:8px}
+.stage{position:relative;height:100%;border:1px solid var(--line);background:#f0f0ea;overflow:hidden}
+#wrap3d{position:absolute;inset:0}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+
+.stage-hint{
+  position:absolute;left:10px;top:10px;pointer-events:none;
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:10.5px;letter-spacing:.04em;
+  color:var(--ink-2);background:rgba(250,250,245,.9);border:1px solid var(--line-2);padding:3px 7px;
+}
+/* 当前模式：只有真的进了某个特殊状态才出现，平时不占视线 */
+.mode-badge{
+  position:absolute;left:10px;top:37px;z-index:4;pointer-events:none;
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:10.5px;letter-spacing:.04em;
+  background:rgba(23,28,27,.92);color:#fafaf5;padding:3px 8px;max-width:calc(100% - 24px);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.mode-badge[hidden]{display:none}
+.axes{
+  position:absolute;left:10px;bottom:10px;display:flex;gap:9px;pointer-events:none;
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:10px;
+  background:rgba(250,250,245,.9);border:1px solid var(--line-2);padding:3px 7px;
+  color:var(--ink-2);letter-spacing:.05em;
+}
+.axes i{display:inline-block;width:6px;height:6px;margin-right:3px;vertical-align:middle}
+.axes .x i{background:var(--signal)}
+.axes .y i{background:#3c7a4b}
+.axes .z i{background:var(--accent)}
+
+/* ===== 内嵌 dock ===== */
+.dock{
+  position:absolute;right:12px;bottom:12px;width:452px;max-width:calc(100% - 24px);
+  /* 82% 高度上限：矮屏也永远留出 stage 顶部约 1/5 给主视图；滚动交给 .dock-group */
+  max-height:min(calc(100% - 24px), 82%);overflow:hidden;z-index:5;
+  background:var(--card);border:1px solid var(--line);padding:9px;
+  display:flex;flex-direction:column;gap:8px;min-height:0;
+  transition:opacity .18s ease,transform .18s ease,visibility 0s linear 0s;
+}
+.dock.is-closed{
+  opacity:0;transform:translateY(10px);pointer-events:none;visibility:hidden;
+  transition:opacity .18s ease,transform .18s ease,visibility 0s linear .18s;
+}
+
+/* 收起 / 展开 */
+.dock-tab{
+  position:absolute;right:12px;bottom:12px;min-height:44px;padding:0 13px;
+  display:none;align-items:center;gap:7px;
+  border:1px solid var(--ink);background:var(--card);color:var(--ink);
+  font-family:inherit;font-size:12.5px;letter-spacing:.08em;cursor:pointer;
+  transition:background .14s,color .14s;
+}
+.dock-tab.is-on{display:flex}
+.dock-tab:hover{background:var(--ink);color:#fafaf5}
+.dock-tab:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.dock-tab svg{width:14px;height:14px;flex:0 0 auto}
+
+.dock-close{
+  width:44px;height:44px;flex:0 0 44px;margin:-11px -5px -11px 0;
+  display:flex;align-items:center;justify-content:center;
+  border:1px solid transparent;background:transparent;color:var(--ink-2);cursor:pointer;
+  transition:border-color .14s,color .14s;
+}
+.dock-close:hover{border-color:var(--line);color:var(--ink)}
+.dock-close:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.dock-close svg{width:16px;height:16px}
+
+.dock-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.head-right{display:flex;align-items:center;gap:4px;min-width:0}
+.dock-head .cap{font-size:11.5px;letter-spacing:.06em;color:var(--ink-2)}
+.dock-head .val{
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:10.5px;
+  color:var(--accent);background:var(--accent-2);padding:1px 6px;white-space:nowrap;
+}
+
+/* 撤销 / 复位 / 项目 */
+.history-row{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+.tool-btn{
+  min-height:32px;padding:0 4px;border:1px solid var(--line);background:#fff;
+  color:var(--ink-2);font-family:inherit;font-size:10.5px;letter-spacing:.02em;
+  cursor:pointer;transition:background .14s,border-color .14s,color .14s;
+}
+.tool-btn:hover{border-color:var(--accent);color:var(--accent)}
+.tool-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.tool-btn:disabled{opacity:.35;cursor:not-allowed}
+.project-row{display:grid;grid-template-columns:1fr 1fr;gap:4px;align-items:center}
+.project-status{
+  grid-column:1/-1;min-height:14px;overflow:hidden;text-overflow:ellipsis;
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:9px;
+  color:var(--ink-3);letter-spacing:.01em;white-space:nowrap;
+}
+.project-status.is-error{color:#a0442f}
+
+/* 三维投影方式 */
+.projection-row{display:flex;align-items:center;gap:6px}
+.projection-row .cap{flex:0 0 auto;color:var(--ink-3);font-size:10px;letter-spacing:.02em}
+/* 三选一：灭点透视 / 斜二测 / 正等轴测。452px dock 内容宽 432，扣掉 cap 与 2 个 3px gap
+   后每列约 126px；10px 字号四个汉字约 41px，余量充足。
+   minmax(0,1fr) + min-width:0 是关键：默认 1fr 的最小尺寸是 auto，窄屏会把行顶破 */
+.projection-seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;flex:1;min-width:0}
+.projection-btn{
+  min-width:0;min-height:28px;padding:0 4px;border:1px solid var(--line);background:#fff;
+  color:var(--ink-2);font-family:inherit;font-size:10px;letter-spacing:.02em;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  cursor:pointer;transition:background .14s,border-color .14s,color .14s;
+}
+.projection-btn:hover{border-color:var(--accent);color:var(--accent)}
+.projection-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.projection-btn.is-on{background:var(--accent);border-color:var(--accent);color:#fff}
+
+/* 尺寸标注设置 */
+.dim-row{display:flex;align-items:center;gap:5px;min-height:28px}
+.dim-row .cap{flex:0 0 auto;color:var(--ink-3);font-size:10px;letter-spacing:.02em}
+.dim-btn{
+  min-width:38px;min-height:26px;padding:0 6px;border:1px solid var(--line);
+  background:#fff;color:var(--ink-2);font-family:inherit;font-size:10px;
+  cursor:pointer;transition:background .14s,border-color .14s,color .14s;
+}
+.dim-btn:hover{border-color:var(--accent);color:var(--accent)}
+.dim-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.dim-btn.is-on{background:var(--accent);border-color:var(--accent);color:#fff}
+.dim-scale,.dim-unit{color:var(--ink-3);font-size:9.5px;white-space:nowrap}
+.dim-input{
+  width:54px;height:26px;border:1px solid var(--line);background:#fff;
+  color:var(--ink-2);font-family:ui-monospace,"SF Mono",Consolas,monospace;
+  font-size:10px;padding:0 4px;text-align:right;
+}
+.dim-input:focus{outline:2px solid var(--accent);outline-offset:1px}
+
+.dim-layer{
+  position:absolute;inset:0;width:100%;height:100%;pointer-events:none;
+  overflow:hidden;z-index:3;
+}
+.sheet-dims{z-index:3}
+/* 测量图层：和尺寸层一样铺满画布，不接指针 */
+.measure-layer{
+  position:absolute;inset:0;width:100%;height:100%;pointer-events:none;
+  overflow:hidden;z-index:4;display:none;
+}
+.tool-row{display:grid;grid-template-columns:repeat(2,1fr);gap:4px}
+.tool-row:empty{display:none}
+.feat-btn.is-on{
+  background:var(--ink);border-color:var(--ink);color:#fafaf5;
+}
+
+/* 设计图形（独立三维草图窗口） */
+.design-overlay{
+  position:fixed;inset:0;z-index:60;display:none;padding:18px;
+  background:rgba(23,28,27,.62);
+}
+.design-overlay.on{display:flex}
+.design-panel{
+  margin:auto;width:min(1180px,100%);height:min(780px,100%);
+  display:flex;flex-direction:column;background:var(--card);
+  border:1px solid var(--ink);box-shadow:0 18px 50px rgba(0,0,0,.28);
+}
+.design-head{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:8px 12px;border-bottom:1px solid var(--line);
+}
+.design-head h2{margin:0;font-size:13.5px;font-weight:600;letter-spacing:.06em}
+.design-head .sub{display:block;font-size:10.5px;color:var(--ink-3);letter-spacing:.05em;margin-top:2px}
+.design-head .x{
+  width:38px;height:38px;border:1px solid var(--line);background:#fff;color:var(--ink-2);
+  font-size:16px;line-height:1;cursor:pointer;
+}
+.design-head .x:hover{border-color:var(--ink);color:var(--ink)}
+.design-body{flex:1;min-height:0;display:flex}
+.design-tools{
+  flex:0 0 180px;border-right:1px solid var(--line);padding:10px;
+  display:flex;flex-direction:column;gap:5px;overflow:auto;
+}
+.design-tools .cap{
+  font-size:10.5px;color:var(--ink-3);letter-spacing:.08em;margin:6px 0 1px;
+  display:flex;align-items:center;gap:4px;cursor:pointer;user-select:none;
+}
+.design-tools .cap:hover{color:var(--accent)}
+.design-tools .cap::before{
+  content:'▸';font-size:10px;transition:transform .15s;color:var(--ink-3);
+}
+.design-tools .cap.open::before{transform:rotate(90deg)}
+.design-tools .cap-body{display:none}
+.design-tools .cap-body.open{display:flex;flex-direction:column;gap:5px}
+.design-tools button{
+  min-height:34px;border:1px solid var(--line);background:#fff;color:var(--ink);
+  font-family:inherit;font-size:12px;cursor:pointer;transition:background .14s,color .14s,border-color .14s;
+}
+.design-tools button:hover{border-color:var(--accent);color:var(--accent)}
+.design-tools button.on{background:var(--ink);border-color:var(--ink);color:#fafaf5}
+.design-tools .row2{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+.design-tools .d-sens{display:flex;align-items:center;gap:6px;padding:2px 0}
+.design-tools .d-sens output{
+  flex:0 0 auto;font-family:ui-monospace,"SF Mono",Consolas,monospace;
+  font-size:10px;color:var(--accent);min-width:38px;text-align:right;
+}
+.design-tools .d-check{
+  display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink-2);
+  cursor:pointer;user-select:none;min-height:20px;line-height:1.3;
+}
+.design-tools .d-check:hover{color:var(--accent)}
+.design-tools .d-check input[type=checkbox]{
+  accent-color:var(--accent);cursor:pointer;margin:0;flex:0 0 auto;
+}
+.design-tools .d-check-grid{display:grid;grid-template-columns:1fr 1fr;gap:2px 6px}
+.design-tools .d-hint{font-size:9.5px;color:var(--ink-3);line-height:1.55;letter-spacing:.01em}
+.design-tools .d-hint b{color:var(--accent);font-weight:600}
+.design-tools input[type=range]{
+  flex:1 1 auto;min-width:0;height:22px;margin:0;
+  accent-color:var(--accent);cursor:pointer;
+}
+.design-submit{
+  background:var(--accent)!important;border-color:var(--accent)!important;color:#f7f9fa!important;
+}
+.design-submit:hover{background:var(--accent-3)!important;border-color:var(--accent-3)!important}
+.design-actions{
+  display:flex;gap:6px;padding:7px 10px;border-top:1px solid var(--line);background:var(--card);
+}
+.design-actions button{
+  min-height:34px;padding:0 10px;border:1px solid var(--line);background:#fff;color:var(--ink);
+  font-family:inherit;font-size:12px;cursor:pointer;
+}
+.design-actions button:hover{border-color:var(--accent);color:var(--accent)}
+.design-actions .design-submit{flex:1}
+.design-canvas-wrap{position:relative;flex:1;min-width:0;background:#f7f6ef;overflow:hidden}
+.design-canvas-wrap canvas{display:block;width:100%;height:100%}
+.design-badge{
+  position:absolute;left:10px;top:10px;pointer-events:none;
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:10.5px;letter-spacing:.04em;
+  color:var(--ink-2);background:rgba(250,250,245,.9);border:1px solid var(--line-2);padding:3px 7px;
+}
+.d-quit{
+  position:absolute;right:10px;top:10px;z-index:3;
+  min-height:30px;padding:0 11px;
+  border:1px solid var(--ink);background:var(--card);color:var(--ink);
+  font-family:inherit;font-size:11.5px;letter-spacing:.04em;cursor:pointer;
+}
+.d-quit:hover{background:var(--ink);color:#fafaf5}
+.d-quit.is-on{background:var(--accent);border-color:var(--accent);color:#f7f9fa}
+.design-foot{
+  padding:6px 12px;border-top:1px solid var(--line);font-size:10.5px;color:var(--ink-3);
+  display:flex;justify-content:space-between;gap:12px;letter-spacing:.04em;flex-wrap:wrap;
+}
+
+/* 小窗格 */
+.plates{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.plate{
+  position:relative;margin:0;padding:0;border:1px solid var(--line);background:transparent;
+  aspect-ratio:1/1;overflow:hidden;cursor:pointer;
+  background-color:#fdfcf6;
+  background-image:
+    linear-gradient(rgba(23,28,27,.06) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(23,28,27,.06) 1px,transparent 1px);
+  background-size:16px 16px;
+}
+.plate.fixed{background-image:none;background-color:#fdfcf6}
+.plate-canvas{position:absolute;inset:0}
+.plate-name{
+  position:absolute;left:3px;top:3px;pointer-events:none;
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:9px;letter-spacing:.02em;
+  color:var(--ink-2);background:rgba(253,252,246,.92);padding:0 3px;line-height:1.35;
+}
+.plate.live{border-color:var(--accent)}
+.plate.live .plate-name{color:var(--accent);background:rgba(236,242,246,.95)}
+.plate.live::after{
+  content:"";position:absolute;right:4px;top:4px;width:5px;height:5px;background:var(--accent);
+  pointer-events:none;
+}
+.plate.is-2d-active{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+.plate.is-2d-active .plate-name{color:var(--ink);background:rgba(253,252,246,.96)}
+.plate:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* 三视图标准图纸 */
+.sheet-open{
+  width:100%;min-height:32px;padding:0 8px;border:1px solid var(--accent);
+  background:var(--accent-2);color:var(--accent-3);font-family:inherit;
+  font-size:11px;letter-spacing:.06em;cursor:pointer;
+  transition:background .14s,color .14s;
+}
+.sheet-open:hover{background:var(--accent);color:#f7f9fa}
+.sheet-open:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+
+.sheet-overlay{
+  position:absolute;inset:0;z-index:30;padding:2vh 2vw;
+  background:rgba(23,28,27,.62);
+  display:flex;align-items:center;justify-content:center;
+}
+.stage.sheet-active .dock,
+.stage.sheet-active .dock-tab,
+.stage.sheet-active .color-tab,
+.stage.sheet-active .color-panel,
+.stage.sheet-active .fixed-tab,
+.stage.sheet-active .stage-hint,
+.stage.sheet-active .axes,
+.stage.sheet-active .gizmo,
+.stage.sheet-active .transform-panel{visibility:hidden}
+.drawing-sheet{
+  position:relative;width:min(94vw,1240px,calc(88vh * 1.414));
+  aspect-ratio:1.414/1;background:#fff;border:1px solid #676d68;
+  box-shadow:0 24px 80px rgba(0,0,0,.30);
+}
+.sheet-inner{
+  position:absolute;inset:14px;background:#fff;border:1px solid #747a74;
+  overflow:hidden;
+}
+#sheetCanvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.sheet-close{
+  position:absolute;right:6px;top:6px;z-index:6;width:36px;height:36px;
+  border:1px solid #c7c9c2;background:#fff;color:var(--ink);
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:20px;line-height:1;
+  cursor:pointer;
+}
+.sheet-close:hover{border-color:var(--ink)}
+.sheet-close:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.sheet-export{
+  position:absolute;right:48px;top:6px;z-index:6;height:36px;padding:0 13px;
+  border:1px solid #c7c9c2;background:#fff;color:var(--ink);
+  font-family:inherit;font-size:12px;letter-spacing:.04em;cursor:pointer;
+  transition:background .14s,color .14s,border-color .14s;
+}
+.sheet-export:hover{background:var(--ink);border-color:var(--ink);color:#fafaf5}
+.sheet-export:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.sheet-label{
+  position:absolute;z-index:4;padding:1px 4px;background:rgba(255,255,255,.92);
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;
+  font-size:10px;letter-spacing:.08em;color:var(--ink-2);pointer-events:none;
+}
+.sheet-titleblock{
+  position:absolute;z-index:4;right:18px;bottom:18px;
+  display:flex;flex-direction:column;gap:4px;padding:7px 9px;
+  background:#fff;border:1px solid #555b56;color:var(--ink);
+}
+.sheet-title{
+  font-size:15px;font-weight:600;letter-spacing:.12em;line-height:1.2;
+  border-bottom:1px solid #555b56;padding-bottom:4px;margin-bottom:1px;
+}
+.sheet-grid{display:grid;grid-template-columns:auto 1fr;gap:1px 8px;align-items:baseline}
+.sheet-grid span{
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;
+  font-size:8.5px;color:var(--ink-3);letter-spacing:.04em;
+}
+.sheet-grid b{font-size:10px;font-weight:500;color:var(--ink-2);white-space:nowrap}
+.sheet-dwg{
+  margin-top:auto;padding-top:3px;border-top:1px solid #c6c9c2;
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;
+  font-size:8px;letter-spacing:.06em;color:var(--ink-3);
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+}
+.sheet-symbol{width:38px;height:20px;color:var(--ink-2);flex:0 0 auto}
+
+@media (max-width:899px){
+  .drawing-sheet{width:min(96vw,calc(84vh * 1.414))}
+  .sheet-titleblock{right:10px;bottom:10px;padding:5px 7px}
+  .sheet-title{font-size:12px}
+  .sheet-grid b{font-size:9px}
+  .sheet-label{font-size:9px}
+}
+
+/* 按钮 */
+/* 452 − 2 border − 18 padding = 432 内容宽：gap 6 → 67px、gap 8 → 102px，列宽取整后
+   125%/150% 缩放下 1px 边框不再落在半像素上 */
+.grid6{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+.plates{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+
+/* 组合建模 */
+.compose-block{
+  border:1px solid var(--line);background:#fbfaf4;padding:7px;
+  display:flex;flex-direction:column;gap:6px;
+}
+.compose-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.compose-head .cap{font-size:10px;color:var(--ink-3);letter-spacing:.05em}
+.compose-status{
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;
+  font-size:9px;color:var(--accent);white-space:nowrap;
+}
+.prim-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+.prim-grid button{
+  min-height:28px;border:1px solid var(--line);background:#fff;color:var(--ink-2);
+  font-family:inherit;font-size:10px;cursor:pointer;transition:background .14s,color .14s,border-color .14s;
+}
+.prim-grid button:hover{border-color:var(--accent);color:var(--accent)}
+.prim-grid button.on,
+.prim-grid button.is-placing{background:var(--accent);border-color:var(--accent);color:#fff}
+
+/* 补齐焦点环：与既有 22 处同规格（2px accent / offset 2px），不新增视觉语言 */
+.prim-grid button:focus-visible,
+.design-tools button:focus-visible,
+.design-actions button:focus-visible,
+.design-head .x:focus-visible,
+.d-quit:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.prim-replace input[type=checkbox]:focus-visible,
+.design-tools .d-check input[type=checkbox]:focus-visible{
+  outline:2px solid var(--accent);outline-offset:2px;
+}
+.prim-replace{display:flex;align-items:center;gap:6px;font-size:9.5px;color:var(--ink-3);cursor:pointer;user-select:none}
+.prim-replace input{accent-color:var(--accent);cursor:pointer}
+.compose-actions{display:grid;grid-template-columns:1fr 1fr 1.2fr;gap:4px}
+.compose-actions .tool-btn{min-height:28px;font-size:9.5px}
+.compose-design{border-color:var(--accent);color:var(--accent)}
+
+/* 面板分组 */
+.dock-tabs{display:grid;grid-template-columns:repeat(5,1fr);gap:3px}
+.dock-tabbtn{
+  min-height:30px;border:1px solid var(--line);background:#fff;color:var(--ink-2);
+  font-family:inherit;font-size:10.5px;letter-spacing:.04em;cursor:pointer;
+  transition:background .14s,color .14s,border-color .14s;
+}
+.dock-tabbtn:hover{border-color:var(--accent);color:var(--accent)}
+/* 选中态以 aria-selected 为唯一真源；.is-on 保留仅为兼容旧调用 */
+.dock-tabbtn[aria-selected="true"]{background:var(--ink);border-color:var(--ink);color:#fafaf5}
+.dock-tabbtn.is-on{background:var(--ink);border-color:var(--ink);color:#fafaf5}
+.dock-tabbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.dock-group{
+  display:flex;flex-direction:column;gap:8px;
+  flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;
+  /* thin 滚动条约 8px，只在溢出时出现；不用 scrollbar-gutter:stable，避免常态也吃掉列宽 */
+  scrollbar-width:thin;scrollbar-color:var(--line) transparent;
+}
+.dock-group[hidden]{display:none}
+.group-title{font-size:10px;color:var(--ink-2);letter-spacing:.08em;border-bottom:1px solid var(--line-2);padding-bottom:4px}
+.group-hint{font-size:9.5px;line-height:1.4;color:var(--ink-3);letter-spacing:.02em}
+.group-subtitle{font-size:9.5px;color:var(--ink-3);letter-spacing:.06em}
+.model-actions{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+.model-actions .tool-btn{min-height:30px}
+.btn{
+  min-height:44px;padding:0 4px;border:1px solid var(--line);background:#fff;
+  color:var(--ink);font-family:inherit;font-size:11.5px;letter-spacing:.02em;cursor:pointer;
+  display:flex;align-items:center;justify-content:center;gap:3px;
+  transition:background .14s,border-color .14s,color .14s;
+}
+.btn:hover{border-color:var(--accent);color:var(--accent)}
+.btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btn.on{background:var(--ink);border-color:var(--ink);color:#fafaf5}
+/* 六个视向的小图标：用最少的线表达"看到哪个面" */
+.btn .ico{width:10px;height:10px;flex:0 0 auto;stroke:currentColor;fill:none;stroke-width:1.3;
+          stroke-linejoin:round;opacity:.7}
+.btn.on .ico{opacity:1}
+.btn .k{font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:9.5px;opacity:.5}
+.btn.on .k{opacity:.75}
+
+/* 独立整行的投影按钮（灭点透视）：和两列那排同一个视觉级别，只是占满一行 */
+.proj-solo{
+  width:100%;min-height:30px;border:1px solid var(--line);background:#fff;color:var(--ink-2);
+  font-family:inherit;font-size:10.5px;letter-spacing:.03em;cursor:pointer;
+  transition:background .14s,border-color .14s,color .14s;
+}
+.proj-solo:hover{border-color:var(--accent);color:var(--accent)}
+.proj-solo:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.proj-solo.is-on{background:var(--accent);border-color:var(--accent);color:#f7f9fa}
+
+.export{
+  width:100%;min-height:44px;border:1px solid var(--accent);background:var(--accent);
+  color:#f7f9fa;font-family:inherit;font-size:12.5px;letter-spacing:.06em;cursor:pointer;
+  transition:background .14s,border-color .14s;
+}
+.export:hover{background:var(--accent-3);border-color:var(--accent-3)}
+.export:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+
+/* ===== 旋转灵敏度 ===== */
+.sens{
+  border-top:1px solid var(--line-2);padding-top:8px;
+  display:flex;flex-direction:column;gap:5px;
+}
+.sens-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.sens-head .cap{font-size:11.5px;letter-spacing:.06em;color:var(--ink-2)}
+.sens-key{
+  display:inline-block;margin-left:3px;padding:0 3px;
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:9.5px;font-style:normal;
+  line-height:1.4;color:var(--ink-3);border:1px solid var(--line);vertical-align:1px;
+}
+.sens-val{
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:10.5px;
+  color:var(--accent);background:var(--accent-2);padding:1px 6px;white-space:nowrap;
+  min-width:56px;text-align:center;
+}
+.sens-row{display:flex;align-items:center;gap:7px}
+.sens-row .end{
+  flex:0 0 auto;font-family:ui-monospace,"SF Mono",Consolas,monospace;
+  font-size:10px;letter-spacing:.04em;color:var(--ink-3);
+}
+.sens input[type=range]{
+  --fill:24%;
+  flex:1 1 auto;min-width:0;height:30px;margin:0;padding:0;
+  background:transparent;cursor:pointer;
+  -webkit-appearance:none;appearance:none;
+}
+.sens input[type=range]::-webkit-slider-runnable-track{
+  height:4px;
+  background:linear-gradient(90deg,var(--accent) 0 var(--fill),var(--line) var(--fill) 100%);
+}
+.sens input[type=range]::-webkit-slider-thumb{
+  -webkit-appearance:none;appearance:none;
+  width:16px;height:16px;margin-top:-6px;border-radius:50%;
+  background:var(--card);border:2px solid var(--accent);
+  box-shadow:0 0 0 3px rgba(44,92,126,.10);
+  transition:box-shadow .14s ease,transform .14s ease;
+}
+.sens input[type=range]:hover::-webkit-slider-thumb{
+  box-shadow:0 0 0 5px rgba(44,92,126,.14);
+}
+.sens input[type=range]:active::-webkit-slider-thumb{transform:scale(1.08)}
+.sens input[type=range]::-moz-range-track{
+  height:4px;background:var(--line);
+}
+.sens input[type=range]::-moz-range-progress{
+  height:4px;background:var(--accent);
+}
+.sens input[type=range]::-moz-range-thumb{
+  width:14px;height:14px;border-radius:50%;
+  background:var(--card);border:2px solid var(--accent);
+  box-shadow:0 0 0 3px rgba(44,92,126,.10);
+}
+.sens input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.sens-reset{
+  flex:0 0 auto;height:30px;padding:0 9px;
+  border:1px solid var(--line);background:#fff;color:var(--ink-2);
+  font-family:inherit;font-size:10.5px;letter-spacing:.05em;cursor:pointer;
+  transition:background .14s,border-color .14s,color .14s;
+}
+.sens-reset:hover{border-color:var(--accent);color:var(--accent)}
+.sens-reset:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.sens-reset.is-default{opacity:.55}
+
+/* ===== 透视看内部 ===== */
+.xray{
+  width:100%;min-height:46px;padding:6px 9px;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  border:1px solid var(--line);background:#fff;color:var(--ink);
+  font-family:inherit;text-align:left;cursor:pointer;
+  transition:border-color .16s,background .2s;
+}
+.xray:hover{border-color:var(--accent)}
+.xray:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.xray:disabled{opacity:.55;cursor:not-allowed}
+.xray:disabled:hover{border-color:var(--line);background:#fff}
+.xray[aria-checked="true"]:disabled:hover{border-color:var(--line);background:var(--accent-2)}
+.xray-copy{display:flex;flex-direction:column;gap:1px;min-width:0}
+.xray-title{font-size:11.5px;letter-spacing:.02em}
+.xray-sub{
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;
+  font-size:9.5px;letter-spacing:.02em;color:var(--ink-3);white-space:nowrap;
+}
+.xray-right{display:flex;align-items:center;gap:7px;flex:0 0 auto}
+.xray-state{
+  min-width:18px;text-align:right;font-family:ui-monospace,"SF Mono",Consolas,monospace;
+  font-size:10px;letter-spacing:.04em;color:var(--ink-3);
+  transition:color .2s;
+}
+.xray-switch{
+  position:relative;display:block;width:38px;height:20px;
+  border:1px solid var(--line);background:#f0efe7;
+  transition:background .28s,border-color .28s;
+}
+.xray-knob{
+  position:absolute;left:2px;top:2px;width:14px;height:14px;
+  background:#fff;border:1px solid var(--line);box-sizing:border-box;
+  transition:transform .34s cubic-bezier(.22,1,.36,1),border-color .28s;
+}
+.xray[aria-checked="true"]{border-color:var(--accent);background:var(--accent-2)}
+.xray[aria-checked="true"] .xray-switch{background:var(--accent);border-color:var(--accent)}
+.xray[aria-checked="true"] .xray-knob{transform:translateX(18px);border-color:var(--accent)}
+.xray[aria-checked="true"] .xray-state{color:var(--accent)}
+.xray[aria-checked="true"] .xray-sub{color:var(--accent-3)}
+
+/* ===== 虚线控制（透视的子选项） ===== */
+.dash-row{margin-left:16px}
+.dash-row:not([hidden]){animation:dashReveal .26s cubic-bezier(.22,1,.36,1)}
+.dash-toggle{min-height:42px;background:#f7f6ef;border-color:var(--line-2)}
+.dash-toggle:hover{background:#fff;border-color:var(--accent)}
+.dash-toggle .xray-sub{white-space:normal;line-height:1.3}
+.grid-toggle{min-height:40px;background:#f7f6ef;border-color:var(--line-2)}
+/* 开启态优先：hover 只改边框，不抢 [aria-checked="true"] 的行底色 */
+.xray[aria-checked="true"],
+.xray[aria-checked="true"]:hover{background:var(--accent-2);border-color:var(--accent)}
+.xray[aria-checked="false"]:hover{background:#fff;border-color:var(--accent)}
+.grid-toggle:hover{background:#fff;border-color:var(--accent)}
+@keyframes dashReveal{
+  from{opacity:0;transform:translateY(-4px)}
+  to{opacity:1;transform:translateY(0)}
+}
+@media (prefers-reduced-motion:reduce){
+  .dash-row:not([hidden]){animation:none}
+}
+
+/* ===== 颜色调节 ===== */
+.color-tab{
+  position:absolute;right:484px;bottom:12px;z-index:4;
+  min-height:44px;padding:0 13px;display:flex;align-items:center;gap:7px;
+  border:1px solid var(--ink);background:var(--card);color:var(--ink);
+  font-family:inherit;font-size:12.5px;letter-spacing:.08em;cursor:pointer;
+  transition:background .14s,color .14s;
+}
+.color-tab:hover{background:var(--ink);color:#fafaf5}
+.fixed-tab{
+  right:var(--fixed-right,600px);
+  transition:right .18s ease,background .14s,color .14s;
+}
+.color-tab:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* dock 收起后：#fixedTab / #colorTab 依次左推，贴着 #dockTab（宽约 97px）排成一行 */
+@media (min-width:900px){
+  .stage:has(#dock.is-closed) .fixed-tab{right:120px}
+  .stage:has(#dock.is-closed) .color-tab{right:228px}
+  .stage:has(#dock.is-closed) #colorPanel{right:236px}
+}
+.color-tab svg{width:16px;height:16px;flex:0 0 auto}
+.color-tab.is-active{border-color:var(--accent);background:var(--accent-2);color:var(--accent-3)}
+.color-tab.is-active:hover{background:var(--accent);color:#f7f9fa}
+.color-tab.is-active::after{
+  content:"";position:absolute;right:6px;top:6px;width:6px;height:6px;
+  background:var(--accent);border-radius:50%;
+}
+
+.color-panel{
+  position:absolute;right:484px;bottom:12px;z-index:4;width:240px;
+  max-height:calc(100% - 24px);overflow:auto;
+  background:var(--card);border:1px solid var(--line);padding:10px;
+  display:flex;flex-direction:column;gap:9px;
+  box-shadow:0 12px 28px rgba(23,28,27,.12);
+  animation:colorPanelIn .22s cubic-bezier(.22,1,.36,1);
+}
+.color-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.color-title{font-size:12px;letter-spacing:.06em;color:var(--ink);font-weight:600}
+.color-actions{display:flex;align-items:center;gap:2px}
+.color-close,.color-collapse{
+  width:30px;height:30px;flex:0 0 30px;display:flex;align-items:center;justify-content:center;
+  border:1px solid transparent;background:transparent;color:var(--ink-2);cursor:pointer;
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:16px;line-height:1;
+}
+.color-close:hover,.color-collapse:hover{border-color:var(--line);color:var(--ink)}
+.color-close:focus-visible,.color-collapse:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.color-collapse svg{width:16px;height:16px}
+
+.color-wheel{
+  position:relative;width:180px;height:180px;margin:0 auto;border-radius:50%;
+  border:1px solid var(--line);cursor:crosshair;touch-action:none;background:#fff;
+}
+.wheel-disc{
+  position:absolute;inset:0;border-radius:50%;
+  background:
+    radial-gradient(circle at 50% 50%, #fff 0%, rgba(255,255,255,0) 100%),
+    conic-gradient(from 0deg,
+      #ff3b30, #ffcc00, #34c759, #32ade6, #007aff, #af52de, #ff3b30);
+}
+.wheel-marker{
+  position:absolute;left:50%;top:50%;width:14px;height:14px;border-radius:50%;
+  border:2px solid #fff;background:transparent;
+  box-shadow:0 0 0 1px rgba(23,28,27,.75),0 1px 4px rgba(0,0,0,.25);
+  transform:translate(-50%,-50%);pointer-events:none;
+}
+.color-wheel:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+
+.color-swatches{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.color-swatch{
+  width:100%;aspect-ratio:1/1;padding:0;position:relative;
+  border:1px solid var(--line);background:#fff;cursor:pointer;
+  transition:transform .12s ease,border-color .12s ease;
+}
+.color-swatch:hover{transform:scale(1.06);border-color:var(--ink)}
+.color-swatch:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.color-swatch.is-active{outline:2px solid var(--accent);outline-offset:1px}
+.color-swatch.is-active::after{
+  content:"";position:absolute;inset:0;border:2px solid rgba(255,255,255,.85);pointer-events:none;
+}
+
+.color-bright{display:flex;flex-direction:column;gap:5px;border-top:1px solid var(--line-2);padding-top:8px}
+.color-bright-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.color-bright-head .cap{font-size:11px;letter-spacing:.06em;color:var(--ink-2)}
+.color-bright-head .val{
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:10px;
+  color:var(--accent);background:var(--accent-2);padding:1px 6px;min-width:44px;text-align:center;
+}
+.color-bright-row{display:flex;align-items:center;gap:7px}
+.color-bright-row .end{
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:9.5px;color:var(--ink-3);
+}
+.color-bright input[type=range]{
+  --fill:75%;flex:1 1 auto;min-width:0;height:28px;margin:0;padding:0;
+  background:transparent;cursor:pointer;-webkit-appearance:none;appearance:none;
+}
+.color-bright input[type=range]::-webkit-slider-runnable-track{
+  height:4px;
+  background:linear-gradient(90deg,var(--accent) 0 var(--fill),var(--line) var(--fill) 100%);
+}
+.color-bright input[type=range]::-webkit-slider-thumb{
+  -webkit-appearance:none;appearance:none;
+  width:16px;height:16px;margin-top:-6px;border-radius:50%;
+  background:var(--card);border:2px solid var(--accent);
+  box-shadow:0 0 0 3px rgba(44,92,126,.10);
+}
+.color-bright input[type=range]::-moz-range-track{height:4px;background:var(--line)}
+.color-bright input[type=range]::-moz-range-progress{height:4px;background:var(--accent)}
+.color-bright input[type=range]::-moz-range-thumb{
+  width:14px;height:14px;border-radius:50%;
+  background:var(--card);border:2px solid var(--accent);
+  box-shadow:0 0 0 3px rgba(44,92,126,.10);
+}
+.color-bright input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+
+.color-current{display:flex;align-items:center;gap:7px;border-top:1px solid var(--line-2);padding-top:8px}
+.color-chip{width:24px;height:24px;flex:0 0 24px;border:1px solid var(--line);background:#ff6b5a}
+.color-meta{display:flex;flex-direction:column;gap:1px;min-width:0}
+.color-meta .lbl{font-size:9.5px;color:var(--ink-3);letter-spacing:.04em}
+.color-hex{
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;
+  font-size:10.5px;color:var(--ink-2);letter-spacing:.04em;
+}
+.color-tip{
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;
+  font-size:9.5px;line-height:1.35;color:var(--ink-3);letter-spacing:.02em;
+}
+@keyframes colorPanelIn{
+  from{opacity:0;transform:translateY(6px)}
+  to{opacity:1;transform:translateY(0)}
+}
+@media (prefers-reduced-motion:reduce){
+  .color-panel{animation:none}
+  .wheel-disc{transition:none}
+}
+
+/* ===== 固定与物体变换 ===== */
+.transform-panel{
+  position:absolute;right:484px;bottom:64px;z-index:4;width:220px;
+  background:var(--card);border:1px solid var(--line);padding:8px;
+  display:flex;flex-direction:column;gap:6px;
+  box-shadow:0 8px 20px rgba(23,28,27,.10);
+}
+/* 色板展开时占 484→724 竖带，支点面板让到其左侧（732–952），二者不再叠压；
+   关闭色板后支点面板回到 484，紧贴 dock 左沿，位置不飘 */
+@media (min-width:900px){
+  .stage:has(#colorPanel:not([hidden])) #transformPanel{right:732px}
+}
+/* 900–1099 档舞台只有 ≤1080px，732px 会把 220px 面板推出左边界：这一档改为左列 */
+@media (min-width:900px) and (max-width:1099px){
+  .stage:has(#colorPanel:not([hidden])) #transformPanel{right:auto;left:8px}
+}
+.transform-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.transform-head .cap{font-size:11px;letter-spacing:.06em;color:var(--ink-2)}
+.transform-hint{
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;
+  font-size:8.5px;color:var(--ink-3);text-align:right;line-height:1.25;
+}
+.transform-modes{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+.transform-mode{
+  min-height:30px;padding:0 2px;border:1px solid var(--line);background:#fff;
+  color:var(--ink-2);font-family:inherit;font-size:10.5px;letter-spacing:.04em;
+  cursor:pointer;transition:background .14s,border-color .14s,color .14s;
+}
+.transform-mode:hover{border-color:var(--accent);color:var(--accent)}
+.transform-mode:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.transform-mode.is-on{background:var(--ink);border-color:var(--ink);color:#fafaf5}
+.transform-tip{
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;
+  font-size:10px;line-height:1.4;color:var(--ink-3);letter-spacing:.01em;
+}
+
+/* 面板内字号下限 10px：8.5/9/9.5 三档并到同一档，行高同步放宽，避免小字挤成灰块 */
+.project-status,.compose-status,.plate-name{font-size:10px;line-height:1.5}
+.group-hint,.xray-sub,.dim-scale,.dim-unit,.prim-replace,
+.color-meta .lbl,.color-tip,.color-bright-row .end{font-size:10px;line-height:1.45}
+.transform-hint{font-size:10px;line-height:1.35}
+
+.gizmo{position:absolute;z-index:3;width:0;height:0;pointer-events:none}
+.gizmo::before{
+  content:"";position:absolute;left:0;top:-28px;width:0;height:56px;
+  border-left:1px dashed rgba(44,92,126,.55);
+}
+.gizmo-pivot{
+  position:absolute;left:0;top:0;width:12px;height:12px;
+  border:2px solid var(--accent);border-radius:50%;
+  background:rgba(250,250,245,.92);
+  transform:translate(-50%,-50%);
+  box-shadow:0 0 0 3px rgba(44,92,126,.15);
+}
+.gizmo-handle{
+  position:absolute;left:0;width:36px;height:36px;padding:0;
+  border:1px solid var(--accent);background:var(--card);color:var(--accent);
+  display:flex;align-items:center;justify-content:center;
+  cursor:grab;pointer-events:auto;
+  box-shadow:0 2px 8px rgba(23,28,27,.14);
+}
+.gizmo-handle:hover{background:var(--accent-2)}
+.gizmo-handle:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.gizmo-handle:active{cursor:grabbing}
+.gizmo-handle svg{width:18px;height:18px}
+.gizmo-rotate{top:-58px;border-radius:50%;transform:translate(-50%,-50%)}
+.gizmo-scale{top:58px;transform:translate(-50%,-50%);cursor:ns-resize}
+
+.btn:disabled,.plate:disabled{opacity:.45;cursor:not-allowed}
+
+/* 触控设备统一到 38px 命中区（鼠标端保持原有紧凑密度）；compound 选择器必须逐条列出，
+   否则会被 398 / 417 行更高优先级的 min-height 盖回去 */
+@media (pointer:coarse),(hover:none){
+  .tool-btn,.model-actions .tool-btn,.compose-actions .tool-btn,
+  .projection-btn,.dim-btn,.prim-grid button,
+  .dock-tabbtn,.transform-mode,.sens-reset,.sheet-open{min-height:38px}
+  .dim-input{height:38px}
+  .dock-tabs,.grid6{gap:6px}
+}
+
+.dock-foot{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:10px;color:var(--ink-3);
+}
+.dock-foot .vec{color:var(--ink-2)}
+
+@media (max-width:899px){
+  header{padding:8px 11px}
+  .tag{display:none}
+  main{padding:6px}
+  .stage-hint{display:none}
+  .dock{left:8px;right:8px;bottom:8px;width:auto;max-height:62%}
+  .dock-tab{right:8px;bottom:8px}
+  .color-tab{right:8px;bottom:calc(62% + 18px)}
+  .color-panel{right:8px;bottom:calc(62% + 18px);max-height:calc(38% - 26px)}
+  .fixed-tab{right:auto;left:8px;bottom:calc(62% + 18px)}
+  /* 支点面板跟随 #fixedTab 移到左列，与色板各占左右，杜绝同角叠压 */
+  .transform-panel{right:auto;left:8px;bottom:calc(62% + 70px);width:220px;max-height:calc(38% - 80px);overflow:auto}
+  .plates{grid-template-columns:repeat(4,1fr);gap:5px}
+  .grid6{grid-template-columns:repeat(3,1fr);gap:5px}
+  .axes{left:8px;bottom:auto;top:8px}
+}
+@media (prefers-reduced-motion:reduce){
+  .dock,.dock.is-closed{transition:none}
+}
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header>
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" fill="#171c1b"/>
+        <path d="M16 7l9 5v10l-9 5-9-5V12z" fill="none" stroke="#f3f2eb" stroke-width="1.6"/>
+        <path d="M7 12l9 5 9-5M16 17v10" stroke="#f3f2eb" stroke-width="1.2" opacity=".65"/>
+      </svg>
+      <div>
+        <h1>DeskVersion</h1>
+        <p>大窗转立体 · 内嵌三视图 · 第一角画法 · v1.5.1</p>
+      </div>
+    </div>
+    <div class="tag">MECHANICAL DRAWING / 01</div>
+  </header>
+
+  <main>
+    <section class="stage">
+      <div id="wrap3d"><svg class="dim-layer" id="dimLayer" aria-hidden="true"></svg><svg class="measure-layer" id="measureLayer" aria-hidden="true"></svg></div>
+
+      <div class="stage-hint">拖动旋转 · 滚轮缩放 · 点小窗切视图 · M 测量</div>
+      <div class="mode-badge" id="modeBadge" hidden></div>
+      <div class="axes"><span class="x"><i></i>X 长</span><span class="y"><i></i>Y 高</span><span class="z"><i></i>Z 宽</span></div>
+
+      <div class="dock" id="dock">
+        <div class="dock-head">
+          <span class="cap">工作台</span>
+          <div class="head-right">
+            <span class="val" id="viewTag">自由视角</span>
+            <button class="dock-close" id="dockClose" type="button" aria-label="收起视图面板">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.5h11L8 12z" fill="currentColor"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="dock-tabs" role="tablist" aria-label="视图台功能分组">
+          <button class="dock-tabbtn" type="button" role="tab" data-group="build" aria-selected="false">建模</button>
+          <button class="dock-tabbtn is-on" type="button" role="tab" data-group="view" aria-selected="true">视图</button>
+          <button class="dock-tabbtn" type="button" role="tab" data-group="annotate" aria-selected="false">标注</button>
+          <button class="dock-tabbtn" type="button" role="tab" data-group="drawing" aria-selected="false">图纸</button>
+          <button class="dock-tabbtn" type="button" role="tab" data-group="project" aria-selected="false">工程</button>
+        </div>
+
+        <div class="dock-group" data-group="build" hidden>
+          <div class="group-title">模型与草图</div>
+          <div class="group-hint">预设替换整体；基本图形叠加为组合体。</div>
+          <div class="group-subtitle">整体预设</div>
+          <div class="grid6" id="shapeBtns"></div>
+
+          <div class="compose-block" id="composeBlock">
+            <div class="compose-head">
+              <span class="cap">基本图形放置</span>
+              <span class="compose-status" id="primStatus">可添加形体</span>
+            </div>
+            <div class="prim-grid" id="primGrid" aria-label="基本图形放置"></div>
+            <label class="prim-replace">
+              <input type="checkbox" id="primReplace">
+              <span>替换已放置形体</span>
+            </label>
+            <div class="compose-actions">
+              <button class="tool-btn" id="primDoneBtn" type="button" disabled>完成放置</button>
+              <button class="tool-btn" id="primClearBtn" type="button">清空组合</button>
+              <button class="tool-btn compose-design" id="designOpenBtn" type="button">设计图形</button>
+            </div>
+          </div>
+
+          <div class="model-actions">
+            <button class="tool-btn" id="colorOpenBtn" type="button">面涂色</button>
+            <button class="tool-btn" id="fixedOpenBtn" type="button">固定 / 变换</button>
+          </div>
+          <div class="tool-row" id="toolBtns" aria-label="附加工具"></div>
+        </div>
+
+        <div class="dock-group is-open" data-group="view">
+          <div class="group-title">视图与小窗</div>
+          <div class="plates" id="plates"></div>
+          <div class="group-subtitle">三维标准视向</div>
+          <div class="grid6" id="stdBtns"></div>
+          <div class="projection-row" id="projectionRow">
+            <span class="cap">三维投影</span>
+            <div class="projection-seg" role="group" aria-label="三维投影方式">
+              <button class="projection-btn" id="projAxon" type="button" data-mode="axonometric"
+                      aria-pressed="false" title="正等轴测：三个轴向等比，平行投影（无灭点、无剪切）">正等轴测</button>
+              <button class="projection-btn" id="projOblique" type="button" data-mode="oblique"
+                      aria-pressed="false" title="斜二测：正面真形，深度 45° 且减半">斜二测</button>
+            </div>
+          </div>
+          <button class="proj-solo" id="projPersp" type="button" data-mode="perspective"
+                  aria-pressed="true" title="灭点透视（默认）：有灭点，近大远小">灭点透视</button>
+
+          <button class="xray grid-toggle" id="gridBtn" type="button" role="switch" aria-checked="true"
+                  title="显示 / 隐藏地面参考网格线（右键退出）">
+            <span class="xray-copy"><span class="xray-title">地面网格线</span></span>
+            <span class="xray-right">
+              <span class="xray-state" id="gridState" aria-hidden="true">开</span>
+              <span class="xray-switch" aria-hidden="true"><span class="xray-knob"></span></span>
+            </span>
+          </button>
+
+          <button class="xray" id="xrayBtn" type="button" role="switch" aria-checked="false"
+                  title="透视看内部（快捷键 X）· 右键退出">
+            <span class="xray-copy">
+              <span class="xray-title">透视看内部</span>
+              <span class="xray-sub">快捷键 X · 显示背面轮廓</span>
+            </span>
+            <span class="xray-right">
+              <span class="xray-state" id="xrayState" aria-hidden="true">关</span>
+              <span class="xray-switch" aria-hidden="true"><span class="xray-knob"></span></span>
+            </span>
+          </button>
+
+          <div class="dash-row" id="dashRow" hidden>
+            <button class="xray dash-toggle" id="dashBtn" type="button" role="switch" aria-checked="false"
+                    title="虚线控制：被遮挡的棱线用虚线表示（快捷键 D）· 右键退出">
+              <span class="xray-copy">
+                <span class="xray-title">虚线控制</span>
+                <span class="xray-sub">被遮挡棱线用虚线 · 快捷键 D</span>
+              </span>
+              <span class="xray-right">
+                <span class="xray-state" id="dashState" aria-hidden="true">关</span>
+                <span class="xray-switch" aria-hidden="true"><span class="xray-knob"></span></span>
+              </span>
+            </button>
+          </div>
+
+          <div class="sens" id="xrayTransRow" hidden>
+            <div class="sens-head">
+              <label class="cap" for="xrayTrans">透视透明度</label>
+              <output class="sens-val" id="xrayTransVal" for="xrayTrans">85%</output>
+            </div>
+            <div class="sens-row">
+              <span class="end" aria-hidden="true">实</span>
+              <input type="range" id="xrayTrans" min="40" max="95" step="1" value="85"
+                     aria-label="透视透明度" aria-describedby="xrayTransVal">
+              <span class="end" aria-hidden="true">透</span>
+            </div>
+          </div>
+
+          <div class="sens">
+            <div class="sens-head">
+              <label class="cap" for="rotSpeed">拖动旋转灵敏度 <kbd class="sens-key" aria-hidden="true">L</kbd></label>
+              <output class="sens-val" id="rotSpeedVal" for="rotSpeed">0.55×</output>
+            </div>
+            <div class="sens-row">
+              <span class="end" aria-hidden="true">慢</span>
+              <input type="range" id="rotSpeed" min="0.15" max="2" step="0.01" value="0.55"
+                     aria-label="拖动旋转灵敏度" aria-describedby="rotSpeedVal" aria-keyshortcuts="L"
+                     title="拖动滑块无级调节；聚焦后可用方向键微调，双击恢复默认">
+              <span class="end" aria-hidden="true">快</span>
+              <button class="sens-reset" id="rotSpeedReset" type="button" title="恢复默认灵敏度">复位</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="dock-group" data-group="annotate" hidden>
+          <div class="group-title">尺寸标注</div>
+          <div class="group-hint">二维主视图与标准图纸显示总体长/高/宽；修改每格毫米数会同步更新。</div>
+          <div class="dim-row" id="dimRow">
+            <span class="cap">尺寸标注</span>
+            <button class="dim-btn is-on" id="dimBtn" type="button"
+                    aria-pressed="true" title="显示总体尺寸">开</button>
+            <span class="dim-scale">1 格 =</span>
+            <input class="dim-input" id="dimScale" type="number" min="0.01" max="100000" step="10"
+                   value="100" inputmode="decimal" aria-label="每个绘图单位的毫米数">
+            <span class="dim-unit">mm</span>
+          </div>
+        </div>
+
+        <div class="dock-group" data-group="drawing" hidden>
+          <div class="group-title">标准工程图纸</div>
+          <div class="group-hint">第一角布局 · 主视图 / 俯视图 / 左视图 · 自动总体尺寸。</div>
+          <button class="sheet-open" id="sheetBtn" type="button"
+                  title="把主视图、俯视图、左视图排成第一角标准图纸">打开三视图 · 标准图纸</button>
+        </div>
+
+        <div class="dock-group" data-group="project" hidden>
+          <div class="group-title">历史、工程与输出</div>
+          <div class="history-row" role="group" aria-label="撤销与复位">
+            <button class="tool-btn" id="undoBtn" type="button" disabled title="撤销（Ctrl+Z）">↶ 撤销</button>
+            <button class="tool-btn" id="redoBtn" type="button" disabled title="重做（Ctrl+Y / Ctrl+Shift+Z）">↷ 重做</button>
+            <button class="tool-btn" id="resetObjectBtn" type="button" title="把物体位置、旋转和缩放复位">复位物体</button>
+            <button class="tool-btn" id="clearColorsBtn" type="button" title="清除当前模型的所有面颜色">清色</button>
+          </div>
+          <div class="project-row">
+            <button class="tool-btn" id="exportProjectBtn" type="button" title="把当前工程导出为 JSON 项目文件">导出项目</button>
+            <button class="tool-btn" id="importProjectBtn" type="button" title="从 JSON 项目文件恢复工程">导入项目</button>
+            <input id="projectFile" type="file" accept=".json,application/json" hidden>
+            <span class="project-status" id="projectStatus" aria-live="polite">自动保存待命</span>
+          </div>
+          <button class="export" id="exportBtn" type="button">导出投影图 PNG</button>
+        </div>
+
+        <div class="dock-foot">
+          <span id="projFoot">灭点透视 · 有灭点</span>
+          <span class="vec" id="vecTxt">视向 —</span>
+        </div>
+      </div>
+
+      <button class="dock-tab" id="dockTab" type="button" aria-label="展开视图面板">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6">
+          <rect x="3" y="3" width="8" height="8"/>
+          <rect x="13" y="3" width="8" height="8"/>
+          <rect x="3" y="13" width="8" height="8"/>
+          <rect x="13" y="13" width="8" height="8"/>
+        </svg>
+        <span>视图面板</span>
+      </button>
+
+      <button class="color-tab" id="colorTab" type="button" aria-expanded="false"
+              aria-controls="colorPanel" aria-keyshortcuts="Y" title="打开颜色调节（Y）">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6">
+          <path d="M12 3a9 9 0 1 0 0 18h1.4a2 2 0 0 0 1.4-3.4 2 2 0 0 1 1.4-3.4H18a2.5 2.5 0 0 0 2.5-2.5A8.6 8.6 0 0 0 12 3z"/>
+          <circle cx="7.6" cy="10.5" r="1.1" fill="currentColor" stroke="none"/>
+          <circle cx="10.1" cy="7.1" r="1.1" fill="currentColor" stroke="none"/>
+          <circle cx="14.4" cy="7.2" r="1.1" fill="currentColor" stroke="none"/>
+          <circle cx="17.1" cy="11" r="1.1" fill="currentColor" stroke="none"/>
+        </svg>
+        <span>颜色调节</span>
+      </button>
+
+      <button class="color-tab fixed-tab" id="fixedBtn" type="button" aria-pressed="false"
+              title="固定视图与坐标轴，锁定后只能移动三维物体">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
+             stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="5" y="10" width="14" height="10" rx="1"/>
+          <path d="M8 10V7a4 4 0 0 1 8 0v3"/>
+        </svg>
+        <span>固定</span>
+      </button>
+
+      <div class="color-panel" id="colorPanel" role="region" aria-label="颜色调节" hidden>
+        <div class="color-head">
+          <span class="color-title">颜色调节</span>
+          <div class="color-actions">
+            <button class="color-collapse" id="colorCollapse" type="button"
+                    aria-label="收起颜色调节面板，保持调色" aria-keyshortcuts="I"
+                    title="收起面板，保持调色（I）">
+              <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor"
+                   stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 6l5 5 5-5"/>
+              </svg>
+            </button>
+            <button class="color-close" id="colorClose" type="button"
+                    aria-label="退出调色" aria-keyshortcuts="U"
+                    title="退出调色（U）">×</button>
+          </div>
+        </div>
+
+        <div class="color-wheel" id="colorWheel" tabindex="0" role="group"
+             aria-label="色盘：拖动取色，方向键微调色相和饱和度">
+          <div class="wheel-disc" id="wheelDisc"></div>
+          <span class="wheel-marker" id="wheelMarker" aria-hidden="true"></span>
+        </div>
+
+        <div class="color-swatches" id="colorSwatches" role="group" aria-label="常用颜色"></div>
+
+        <div class="color-bright">
+          <div class="color-bright-head">
+            <label class="cap" for="colorValue">明度</label>
+            <output class="val" id="colorValueVal" for="colorValue">100%</output>
+          </div>
+          <div class="color-bright-row">
+            <span class="end" aria-hidden="true">暗</span>
+            <input type="range" id="colorValue" min="0" max="100" step="1" value="100"
+                   aria-label="颜色明度" aria-describedby="colorValueVal">
+            <span class="end" aria-hidden="true">亮</span>
+          </div>
+        </div>
+
+        <div class="color-current">
+          <span class="color-chip" id="colorChip" aria-hidden="true"></span>
+          <span class="color-meta">
+            <span class="lbl">当前颜色</span>
+            <span class="color-hex" id="colorHex">#FF6B5A</span>
+          </span>
+        </div>
+
+        <div class="color-tip">拖动旋转 · 单击立体表面涂色<br>Y 打开 · I 收起 · U 退出 · 右键退出</div>
+      </div>
+
+      <div class="transform-panel" id="transformPanel" hidden>
+        <div class="transform-head">
+          <span class="cap">旋转支点</span>
+          <span class="transform-hint" id="transformHint">拖动圆环旋转 · 方块缩放</span>
+        </div>
+        <div class="transform-modes" role="group" aria-label="旋转支点选择">
+          <button class="transform-mode is-on" type="button" data-pivot="center">中心</button>
+          <button class="transform-mode" type="button" data-pivot="vertex">顶点</button>
+          <button class="transform-mode" type="button" data-pivot="point">定点</button>
+        </div>
+        <div class="transform-tip" id="transformTip">固定中：视图与坐标轴锁定，只有物体可动</div>
+      </div>
+
+      <div class="gizmo" id="gizmo" hidden>
+        <span class="gizmo-pivot" aria-hidden="true"></span>
+        <button class="gizmo-handle gizmo-rotate" id="gizmoRotate" type="button"
+                title="拖动旋转：绕支点自由旋转" aria-label="绕支点自由旋转">
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
+               stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 12a8 8 0 1 1-2.3-5.7"/>
+            <path d="M20 4v5h-5"/>
+          </svg>
+        </button>
+        <button class="gizmo-handle gizmo-scale" id="gizmoScale" type="button"
+                title="上下拖动缩放物体" aria-label="上下拖动缩放物体">
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
+               stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 20L20 4"/>
+            <path d="M4 14v6h6M20 10V4h-6"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="sheet-overlay" id="sheetOverlay" hidden>
+        <div class="drawing-sheet" role="dialog" aria-modal="true" aria-label="三视图标准图纸">
+          <div class="sheet-inner" id="sheetInner">
+            <canvas id="sheetCanvas"></canvas>
+            <svg class="dim-layer sheet-dims" id="sheetDims" aria-hidden="true"></svg>
+            <div class="sheet-label" id="sheetLabelFront">主视图</div>
+            <div class="sheet-label" id="sheetLabelTop">俯视图</div>
+            <div class="sheet-label" id="sheetLabelLeft">左视图</div>
+            <div class="sheet-titleblock" id="sheetTitleblock">
+              <div class="sheet-title">正投影三视图</div>
+              <div class="sheet-grid">
+                <span>零件</span><b id="sheetShapeName">长方体</b>
+                <span>投影法</span><b>第一角（物在人与面之间）</b>
+                <span>视图</span><b>主 / 俯 / 左</b>
+                <span>比例</span><b>适配显示</b>
+              </div>
+              <div class="sheet-dwg">
+                <span>MECHANICAL DRAWING / 01</span>
+                <svg class="sheet-symbol" viewBox="0 0 44 24" aria-hidden="true"
+                     fill="none" stroke="currentColor" stroke-width="1.4">
+                  <circle cx="8" cy="12" r="6"/>
+                  <path d="M16 6h22l-5 6 5 6H16z"/>
+                </svg>
+              </div>
+            </div>
+            <button class="sheet-close" id="sheetClose" type="button"
+                    aria-label="关闭三视图图纸" title="关闭图纸">×</button>
+            <button class="sheet-export" id="sheetExport" type="button"
+                    aria-label="导出这张图纸为 PNG" title="把这张图纸导出为 PNG">导出 PNG</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<!--APP_SCRIPT-->
+</body>
+</html>
