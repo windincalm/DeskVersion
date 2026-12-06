@@ -53,12 +53,12 @@ lib/*.js           纯逻辑：util.js(66) geometry.js(145) dim.js(118)。不碰
    断网可跑，file:// 双击可跑，起不了服务也能跑
 
 ② Windows 桌面外壳
-   launcher/DeskVersionHost.cs  156 行，WinForms + WebView2
+   launcher/DeskVersionHost.cs  WinForms + WebView2
    编译成 DeskVersion.exe，任务栏图标是程序自己的立方体
    它只做三件事：声明 DPI 感知、开一个 WebView2、Navigate 到同目录的 DeskVersion.html
 ```
 
-外壳的实质是"带自己图标的浏览器窗口"。`DeskVersionHost.cs:108-128` 建了一个独立 UserData 目录（`%LOCALAPPDATA%\DeskVersion\webview`），关掉了右键菜单、状态栏、DevTools，`ZoomFactor = 1.282`。**没有 IPC，没有原生桥**，网页不知道自己在 WebView2 里。
+外壳的实质是"带自己图标的浏览器窗口"。`Boot()` 建了一个独立 UserData 目录（`%LOCALAPPDATA%\DeskVersion\webview`），关掉了右键菜单、状态栏、DevTools，自己持有 `CoreWebView2Controller`。ZoomFactor 保持 1，DPI 只走 `RasterizationScale`。**没有 IPC，没有原生桥**，网页不知道自己在 WebView2 里。
 
 ---
 
@@ -1055,17 +1055,17 @@ import * as THREE from 'three';          // 在 features/ 里尽量别这么写
 
 结果：真正生效的是硬编码的 1600×1000 **物理像素**（=1280×800 DIP），构造函数那两行是死值；在 1366×768 的机器上 1600 > 1366，窗口直接出框；而且 `BeginInvoke` 意味着先按 1280×820 显示一帧再跳变，启动闪一下。
 
-现在 `DeskVersionHost.cs` 里没有 `SetWindowPos`（全文搜过），靠的是：
+现在 `DeskVersionHost.cs` 里没有 `SetWindowPos`。窗口和 WebView 的关系是：
 
-- `SetProcessDpiAwarenessContext(-4)` 声明 Per-Monitor V2（`DeskVersionHost.cs:49`）
-- `AutoScaleMode = None`（`76`），关掉 WinForms 的二次缩放
-- 构造函数里 `Width = 1840; Height = 1120`（`80-81`），按物理像素算
-- `MinimumSize = 900×600`（`82`）
-- `web.ZoomFactor = 1.282`（`127`）补 WebView2 的 RasterizationScale 差值
+- `SetProcessDpiAwarenessContext(-4)` 声明 Per-Monitor V2，在 `Main` 里、任何窗口之前
+- `AutoScaleMode = None`，关掉 WinForms 按字体再缩一次
+- `ApplyWorkAreaSize()` / `PreferredClient()`：客户区 = 首选 CSS 视口（1440×900，最小 960×640）× 光标所在显示器的 DPI，再卡进工作区。1440 和 960 是布局（dock 宽 452，窄屏断点 899），不是某台机器的物理像素
+- `Boot()` 自己 `CreateCoreWebView2ControllerAsync`，不经过 WinForms 的 `WebView2` 控件
+- `SyncControllerBounds()`：`BoundsMode = UseRawPixels`，`Bounds` 等于 `GetClientRect`。ZoomFactor 只在启动时写成 1，DPI 留给 `RasterizationScale`。`UseRasterizationScale` 会把物理像素再乘一次 scale，右侧 dock 会出画
 
-`78-79` 的注释说"物理窗口 = Form.Width × 0.8"，`124-126` 说"CSS 视口/窗口物理 = 1.164"。这两个比例都是**本机实测**的魔数。换机器、换 Windows 版本、换缩放比都可能变，(未核实) 在 150% 下还准不准。
+以前写死的 `Width = 1840`、`ZoomFactor = 1.282` 是 125% 机器上凑的。1.282 叠在真实 scale 1.25 上，`1840 × (1.282 − 1.25) ≈ 59px`，就是 dock 右缘被裁的那一截。
 
-真要调窗口尺寸，改 `Width/Height` 两个数，别回到 `SetWindowPos`。
+真要调窗口尺寸，改 `PreferredClient` 的 CSS 视口，或者让它继续跟工作区走。别写回物理像素常量，也别回到 `SetWindowPos`。
 
 ### 9.4 `lib/*` 不许碰 DOM、不许读全局状态
 
