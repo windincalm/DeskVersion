@@ -3,7 +3,7 @@
 //   node test/run-smoke.mjs                 # 用 Playwright 自带 chromium（CI 走这条）
 //   SMOKE_CHANNEL=chrome node test/run-smoke.mjs   # 本机复用系统 Chrome，不下载浏览器
 //   SMOKE_HEADFUL=1 node test/run-smoke.mjs        # 有头调试
-// 退出码: 0 全绿；1 有 FAIL / 页面没跑完 / 启动失败
+// 退出码: 0 全绿且无 pageerror；1 有 FAIL / pageerror / 页面没跑完 / 启动失败
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -64,6 +64,21 @@ function startServer () {
 
 const log = (...args) => console.log(...args);
 
+function formatPageError (err) {
+  if (!err || typeof err.message !== 'string' || !err.message.trim()) {
+    return String(err).replace(/\s*\n\s*/g, ' | ').trim() || '(无消息)';
+  }
+  const name = typeof err.name === 'string' && err.name.trim() ? err.name.trim() : 'Error';
+  const text = err.message.replace(/\s*\n\s*/g, ' | ').trim();
+  const head = text.startsWith(name + ':') ? text : name + ': ' + text;
+  const at = typeof err.stack === 'string'
+    ? (err.stack.split('\n').map(line => line.trim()).find(line => line.startsWith('at ')) || '')
+    : '';
+  // 每次冒烟端口都变，留下路径和行列就够定位。
+  const where = at.replace(/https?:\/\/[^/\s)]+/g, '');
+  return where ? head + ' (' + where + ')' : head;
+}
+
 async function main () {
   if (!fs.existsSync(path.join(root, 'dist', 'DeskVersion.html'))) {
     console.error('[smoke] 缺少 dist/DeskVersion.html，先跑 build');
@@ -113,7 +128,7 @@ async function main () {
       deviceScaleFactor: 1
     });
     const page = await context.newPage();
-    page.on('pageerror', e => pageErrors.push(e.message));
+    page.on('pageerror', e => pageErrors.push(formatPageError(e)));
     page.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text()); });
 
     await page.goto(url, { waitUntil: 'domcontentloaded' });
@@ -141,11 +156,13 @@ async function main () {
     const total = m ? Number(m[2]) : rows.length;
 
     if (consoleErrors.length) log('[smoke] console.error: ' + consoleErrors.join(' | '));
-    if (pageErrors.length) log('[smoke] pageerror: ' + pageErrors.join(' | '));
 
-    ok = Boolean(m) && total > 0 && pass === total && rows.every(r => r.ok);
+    // 断言全绿不够：收集到的 pageerror 也要让本次失败。
+    const rowsOk = Boolean(m) && total > 0 && pass === total && rows.every(r => r.ok);
+    ok = rowsOk && pageErrors.length === 0;
 
     if (!ok) {
+      for (const msg of pageErrors) log('[smoke] FAIL pageerror: ' + msg);
       // 失败截图默认落在系统临时目录，CI 里用 SMOKE_ARTIFACT_DIR 指到可上传的位置
       const dir = process.env.SMOKE_ARTIFACT_DIR
         ? path.resolve(root, process.env.SMOKE_ARTIFACT_DIR)
@@ -155,6 +172,7 @@ async function main () {
       await page.screenshot({ path: shot, fullPage: true }).catch(() => {});
       log(`[smoke] 失败截图: ${shot}`);
       log(`[smoke] 明细: ${pass} / ${total} 通过`);
+      if (pageErrors.length) log('[smoke] 失败: pageerror: ' + pageErrors.join(' | '));
     } else {
       log(`[smoke] 通过: ${pass} / ${total}`);
     }
