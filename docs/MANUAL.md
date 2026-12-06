@@ -2,7 +2,7 @@
 
 写给接手的人。读完应该能做到：拿到一个需求，知道该动哪个文件的哪一段，以及动了之后哪里会跟着坏。
 
-- 版本锚点：`v0.1.0`，提交 `7f8ac7d`（`git describe` = `v0.1.0-2-g7f8ac7d`）
+- 版本锚点：`v0.1.0` 打在 `7f8ac7d`；本文的行号按 `1e16c76` 核（这个提交修了 `exportPNG`，见 10.2）
 - 行号全部按当前工作树。改动一提交，行号就会漂，看函数名比看数字可靠
 - 行号写法：`app.js:1428` 指 `src/app.js` 第 1428 行，其余类推
 - 没验证过的判断会标「（未核实）」。本文里出现这个标记的地方，别当结论用
@@ -119,7 +119,7 @@ m[12] += mx * OBLIQUE_K * dist;   // 按相机距离补平移，否则物体会�
 m[13] += my * OBLIQUE_K * dist;
 ```
 
-`OBLIQUE_K = -0.3535533905932738`（`app.js:2049`），正好是 `-tan(atan(0.5))` 的一半关系：45° 角、深度缩放 0.5。
+`OBLIQUE_K = -0.3535533905932738`（`app.js:2049`），就是 `0.5 × cos45°`：深度轴减半、再按 45° 斜出去，在屏幕两轴上的投影分量各是 0.3536，符号为负表示朝左下。
 
 正等轴测真正"关掉剪切"的地方只有一行：`applyObliqueShear` 开头 `if (orthoStyle === 'axonometric') return;`（`app.js:2054`）。视锥、取景、拾取全部复用斜二测那份代码。
 
@@ -155,7 +155,9 @@ dock 视图组顶部是一排四个小窗（`template.html:950` 的 `#plates`，
 
 出来后 `is2D = true`，主渲染走 `camera2D`（`loop` 里 `renderer.render(scene, is2D ? camera2D : camera)`，`app.js:4171`）。**注意 `camera` / `controls` 这两个指针没变**，还是三维那台——所以退出二维后视角不会跳。
 
-退出：点"当前视向"小窗、右键、按 Esc 之外还能点六视向按钮（`setView` 开头 `if (is2D) leave2D()`，`app.js:3817`）。
+退出有三条路：点"当前视向"小窗（先 `leave2D()` 再 `setIso()`）、点任意六视向按钮（`setView` 开头 `if (is2D) leave2D()`，`app.js:3817`）、右键（`contextmenu` 里有 `is2D` 分支，`1031-1035` 和 `1045-1048`）。
+
+**Esc 不管二维。** `DV_KEYMAP` order 20 那一段（`app.js:1905-1917`）只处理放置/图纸/颜色/dock，没有 `is2D`。这是原行为，别以为是漏了。
 
 ### 2.6 标注
 
@@ -197,9 +199,9 @@ dock 的**图纸**组只有一个按钮（`template.html:1046`）→ `openSheet(
 
 **组合建模**（建模组）：上面一排六个"整体预设"，点一下替换整个模型并清空组合；下面"基本图形放置"是往当前模型上叠基本体，有落位幽灵、有"替换已放置形体"复选框、有"完成放置"和"清空组合"。
 
-**涂色**（`Y` 或左侧色块按钮）：打开色盘，点模型表面涂色。逐面颜色按 shape id 存在 `shapeFaceColors`（`app.js:787`），换形体再换回来颜色还在。
+**涂色**（`Y`，或 dock 左边那个浮动的"颜色调节"按钮 `#colorTab`，`template.html:1083`；CSS 定位在 `right:484px`，`template.html:633`）：打开色盘，点模型表面涂色。逐面颜色按 shape id 存在 `shapeFaceColors`（`app.js:787`），换形体再换回来颜色还在。
 
-**固定/变换**（`U` 之上，`template.html:1095`）：锁定相机，物体可动。点物体出 gizmo，圆环拖动旋转、方块上下拖动缩放，支点可选中心/顶点/定点。
+**固定/变换**（`#fixedBtn`，`template.html:1095`，默认停在 `right:600px`，`template.html:641`；色板展开时由 `--fixed-right` 推到 744px，`app.js:939`）：锁定相机，物体可动。点物体出 gizmo，圆环拖动旋转、方块上下拖动缩放，支点可选中心/顶点/定点。
 
 ---
 
@@ -671,7 +673,7 @@ savedAt:   ISO 时间串
 
 `version` 是硬门槛：`normalizeProjectData` 里 `version > PROJECT_VERSION` 直接判不兼容（`app.js:4543`）。加字段不用改版本号，改字段语义必须加。
 
-### 6.3 localStorage 的六个键
+### 6.3 localStorage 的七个键
 
 | 键 | 内容 | 写在哪 | 读在哪 |
 |---|---|---|---|
@@ -683,7 +685,7 @@ savedAt:   ISO 时间串
 | `orthographicLab.dimensionsOn.v1` | `'1'` / `'0'` | `464` | `441` |
 | `orthographicLab.mmPerUnit.v1` | 比例字符串 | `475` | `443` |
 
-除了 project 那一条，其余都是"布局偏好"，不参与撤销、不参与导入导出。加新偏好照这个模式：单独键、单布尔或单数字、读的时候 try/catch 吞异常（隐私模式下 localStorage 会抛）。
+除 project 主键和它的 `.broken.*` 备份，其余五条都是"布局偏好"，不参与撤销、不参与导入导出。加新偏好照这个模式：单独键、单布尔或单数字、读的时候 try/catch 吞异常（隐私模式下 localStorage 会抛）。
 
 自动保存有个 4MB 上限（`AUTOSAVE_MAX_CHARS`，`app.js:4764`），超了就跳过写盘并红字提示"工程过大"。这个上限跟撤销栈的 `HISTORY_MAX_BYTES`（`4797`，也是 4MB）是两回事——一个是单份快照，一个是整个栈。
 
@@ -849,7 +851,7 @@ measure.js:28-66   redraw() —— 清空 SVG → 画线 → 画端点 → 画�
 measure.js:68-72   drawDot(p, rect)
 measure.js:74-85   setHint / restoreHint —— 接管 .stage-hint 并记得原文
 measure.js:87-92   reset(keepHint)
-measure.js:94-158  registerFeature({...})
+measure.js:94-159  registerFeature({...})
 ```
 
 `registerFeature` 那段是重点：
@@ -1073,7 +1075,7 @@ import * as THREE from 'three';          // 在 features/ 里尽量别这么写
 
 **唯一的例外**是 `dim.js` 的 `addDimArrow` / `addDimText` / `drawDimensionSet`——它们往传进来的 SVG 节点上 `appendChild`。但节点是参数传的，不是自己 `document.querySelector` 拿的，所以还算守规矩。
 
-守住这条的实际收益：`geometry.js` 和 `util.js` 加起来 210 行，无副作用，改坏了很容易定位；一旦开始读 `localStorage` 或者 `document`，这 210 行就跟 5334 行的 app.js 缠在一起，没法单独验证。
+守住这条的实际收益：`geometry.js` 和 `util.js` 加起来 211 行，无副作用，改坏了很容易定位；一旦开始读 `localStorage` 或者 `document`，这 211 行就跟 5334 行的 app.js 缠在一起，没法单独验证。
 
 ### 9.5 新增面板按钮走 `registerFeature`，不要直接改 `template.html`
 
@@ -1113,39 +1115,49 @@ getScene: () => scene,
 
 选甲。改动小，也不依赖声明顺序。
 
-### 10.2 `exportPNG()` 里有个未声明的 `clone`
+### 10.2 `exportPNG()`：v0.1.0 导出不出文件
 
-`app.js:4306-4310` 是一段**重复的残留代码**，插在 `base.onload` 回调中间：
+**`v0.1.0` 的源码（提交 `aceac5c`）里这段是坏的。** 修复随提交 `1e16c76` 进了主干，`dist/DeskVersion.html` 也一起重建了——仓库里现在这份单文件是好的。
+
+但 `dist/release/DeskVersion-v0.1.0-{web,desktop}.zip` 是 04:58 打的，早于修复（05:33）。从 zip 里解出来的那份**仍然点不出 PNG**，要重打一次发行包才干净。
+
+旧代码如下，`app.js:4306-4310` 是一段重复的残留块，插在 `base.onload` 回调中间——
 
 ```js
   const base = new Image();
   base.onload = () => {
     ctx.drawImage(base, 0, 0, out.width, out.height);
-
     const finish = () => { ...下载... };
 
-  const cam = is2D ? camera2D : camera;      // 4306 ← 从这里开始是重复的
-  drawMainDimensions();                      // 4307
-  renderer.render(scene, cam);               // 4308
-  const src = renderer.domElement;           // 4309
-  const baseUrl = src.toDataURL('image/png');// 4310
-    clone.setAttribute('xmlns', ...);        // 4311 ← clone 从来没声明过
+  const cam = is2D ? camera2D : camera;       // ← 从这里开始是重复的
+  drawMainDimensions();
+  renderer.render(scene, cam);
+  const src = renderer.domElement;
+  const baseUrl = src.toDataURL('image/png');
+    clone.setAttribute('xmlns', ...);         // ← clone 从来没声明过
 ```
 
-`clone` 在 `exportPNG` 的作用域里不存在（`clone` 只在 `exportSheet` 里出现，`5287`）。执行到 4311 就 `ReferenceError: clone is not defined`。
+`clone` 在 `exportPNG` 作用域里不存在（`clone` 只出现在 `exportSheet`，`5287`）。执行到那行就 `ReferenceError`。异常发生在 `Image.onload` 里，被浏览器当未捕获错误吞掉，表现是：**点"导出投影图 PNG"，按钮文字闪一下"已导出"，但没有任何文件。**
 
-因为这段在 `Image.onload` 回调里，异常被浏览器吞掉当未捕获错误，表现是：**点"导出投影图 PNG"，按钮文字闪一下"已导出"，但没有文件下载。**
-
-（未在浏览器实跑，按代码静态判断。）
-
-修法：删掉 4306-4310 这五行，在 4311 前面补上真正的克隆：
+现在的代码（`app.js:4306-4310`）：
 
 ```js
-    const clone = dimLayer.cloneNode(true);
-    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+/* 二维视图下把 SVG 尺寸层一起合成进去；不在二维或没有标注就直接交卷 */
+const dims = (is2D && dimensionsOn && dimLayer && dimLayer.childElementCount) ? dimLayer : null;
+if (!dims){ finish(); return; }
+
+const clone = dims.cloneNode(true);
 ```
 
-`exportSheet`（`5259-5302`）是同一套逻辑的正确版本，照它抄。
+三点值得记：
+
+1. **判空条件变严了**：只有"二维 + 标注开着 + 尺寸层真有节点"三样齐才走合成，否则直接 `finish()` 出图。旧代码不管三七二十一都去合成，三维视图里也走那条路。
+2. **`finish()` 现在一定能被调到**：要么 4308 直接交卷，要么 `dimImg.onload`/`onerror` 里交卷。
+3. 行数没变（5 行换 5 行），所以全文其余行号不受影响。
+
+`exportSheet`（`5259-5302`）一直是同一套逻辑的正确写法，改这块可以对照它。
+
+（修复本身没在浏览器里点过导出按钮验证；按代码路径推断是通的。）
 
 ### 10.3 `setProjectionMode` 里有一行死代码
 
@@ -1286,7 +1298,7 @@ README 和 ARCHITECTURE 没写、但改代码必须知道的：第 10 节那六�
 | 4106 | `requestFrame` | 硬唤醒 |
 | 4141 | `wakeFrame` | 软唤醒 |
 | 4147 | `loop` | 一帧的全部决策 |
-| 4275 | `exportPNG` | **坏的，见 10.2** |
+| 4275 | `exportPNG` | 见 10.2：v0.1.0 坏，工作树已修 |
 | 4441 | `captureState` | 全量快照 |
 | 4538 | `normalizeProjectData` | 导入数据的唯一入口 |
 | 4665 | `restoreState` | 从快照还原几何+相机 |
