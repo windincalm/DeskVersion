@@ -16,7 +16,7 @@ concurrency:
 
 env:
   PLAYWRIGHT_VERSION: 1.65.2
-  NODE_VERSION: '20'
+  NODE_VERSION: '22'
 
 jobs:
   build:
@@ -63,7 +63,9 @@ jobs:
           "artifact=DeskVersion-v$version-$shortSha" >> $env:GITHUB_OUTPUT
           Write-Host "package.json : $version"
           Write-Host "git describe : $describe"
-          if ($describe -ne "v$version") {
+          # tag 之后有新提交时 git describe 会带 "-1-g<sha>" 后缀，属于正常情况，
+          # 只有「前缀对不上」才是真的版本漂移
+          if ($describe -notlike "v$version*") {
             Write-Host "::warning::package.json 版本 v$version 与 git describe $describe 不一致，检查 tag 是否该打"
           }
 
